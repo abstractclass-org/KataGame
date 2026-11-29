@@ -1,5 +1,5 @@
 // Tak's engine protocol, Takumi's: Enclosure's and Blueprints' (command/enclosureprotocol.cpp,
-// command/blueprintsprotocol.cpp, the engine repository's docs/design/04-notation-and-protocol.md), version 0.8.1, with
+// command/blueprintsprotocol.cpp, the engine repository's docs/design/04-notation-and-protocol.md), version 0.8.2, with
 // Tak's fields and PTN's moves. See takprotocol.h. The engine repository's games/tak/docs/design/12-browser-module.md
 // gives the fields and the reasons.
 //
@@ -42,9 +42,11 @@
 //   "stacks": [squares]  each stack's pieces, its player, and each spread that it has with what the spread changes
 // A position is "position" (TPS, with the draw clock as an optional fourth field) or "size" (a size's standard start,
 // default 6), then "moves", each a move in PTN in any spelling that the rules part reads (tak::parse_ptn: any case, F,
-// a count of 1, the drops of one step, and the marks * ' " ! ?). The komi (default 0) is a multiple of half a flat,
-// added to Black's flat count. Every move that the engine gives is in PTN's short form (tak::GameRules::action_text):
-// no F, no count of 1, no drops when one step drops all the pieces, and no marks (a1, Sb3, Cc4, c3>, 3b2+12).
+// a count of 1, the drops of one step, and the marks * ' " ! ?). A move "pass" gives the position with the other player
+// to move (passTurn): the rules have no pass, so it is refused in the opening's two plies and after the game's end. The
+// komi (default 0) is a multiple of half a flat, added to Black's flat count. Every move that the engine gives is in
+// PTN's short form (tak::GameRules::action_text): no F, no count of 1, no drops when one step drops all the pieces, and
+// no marks (a1, Sb3, Cc4, c3>, 3b2+12). describe_game gives a pass as "pass".
 // Every win chance and score is from White's side, White the first player (KataGo's Black). A draw (a flat tie after
 // komi, the 50-ply rule) is KataGo's no result: the win chance counts it as half a win, and "drawChance" gives its
 // chance, for the root and for each candidate. The score is the flat margin, White's flats on top minus Black's and the
@@ -99,8 +101,8 @@ namespace {
 // (describe gives the check, and the analysis of a position that no game reaches is refused with the reasons), and
 // 0.8.1 for the review's facts: describe's and describe_game's optional "facts", which a request without it does not
 // change. It has no views of the board, so a query's "rootViews" changes nothing. Its "drawChance" is a field that a
-// client of 0.8.0 does not know, and ignores.
-const char* PROTOCOL = "0.8.1";
+// client of 0.8.0 does not know, and ignores. 0.8.2 accepts the move "pass" (passTurn), which 0.8.1 refused.
+const char* PROTOCOL = "0.8.2";
 // The first build that searched as this one does (design 04, "The same search"), given as each reply's "search". A
 // change that can alter an analysis reply sets it to "", and the build then names itself. After that build's release,
 // it takes the released build's name.
@@ -168,6 +170,7 @@ struct Game {
   BoardHistory hist;
   double komi = 0;
   vector<check::Reason> reasons;
+  int played = 0;  // the request's moves played, each "pass" too: the analysis's "turnNumber"
   Player pla() const { return board.nextPla(); }  // the player to move, as the history takes it
 };
 
@@ -271,10 +274,46 @@ bool readKomi(const json& q, int size, double& komi, Fail& f) {
 // Plays one legal action in g, through the front.
 void playAction(Game& g, int action) {
   g.hist.makeBoardMoveAssumeLegal(g.board, Board::moveLocOfAction(action), g.pla(), nullptr);
+  g.played++;
+}
+
+// The move "pass": the name of the position with the other player to move, as the sites' shared code names a pass
+// (games/tak/docs/design/12-browser-module.md, "Decision: the other player to move"). The rules part names its action
+// that is never legal so too (tak::GameRules::action_text).
+const char* PASS = "pass";
+
+// Why p has no position with the other player to move, or "" when it has one. The opening's two plies each place a
+// flat of the opponent's colour, so a pass there gives a position that no game reaches, and a game that is over has no
+// player to move.
+string passRefusal(const Pos& p) {
+  if(tak::GameRules::terminal(p))
+    return "the game is over";
+  if(p.ply < 2)
+    return "the opening has no pass: the first two plies each place a flat of the opponent's colour";
+  return "";
+}
+
+// The position after "pass", for a position that passRefusal does not refuse. The facts' pass (tak::tinue::passed):
+// the board, the reserves and the draw clock stay, and the ply goes up by one, so the other player moves and the move
+// number follows. The squares of the last moves (the network's history planes) take a move that touched no square, as
+// a move shifts them, so that each plane keeps its player. The front's history starts again from this position, at its
+// ply: the analysis gives the network no move before its root (ignorePreRootHistory).
+void passTurn(Game& g) {
+  std::unique_ptr<Pos> q(new Pos(tak::tinue::passed(g.board.pos)));
+  for(int h = tak::HISTORY - 1; h > 0; h--) {
+    q->historyLeft[h] = q->historyLeft[h - 1];
+    q->historyLanded[h] = q->historyLanded[h - 1];
+  }
+  q->historyLeft[0] = q->historyLanded[0] = 0;
+  const Rules rules = g.hist.rules;
+  g.board.setPosition(*q);
+  g.hist.clear(g.board, g.pla(), rules, 0);
+  g.hist.setInitialTurnNumber(q->ply);
+  g.played++;
 }
 
 // The query's position: its start, then "moves", into g. "each", if given, gets the position before the moves (with
-// the action -1) and the position after each move, with its action.
+// the action -1) and the position after each move, with its action (tak::GameRules::PASS_ACTION after "pass").
 bool buildPosition(const json& q, Game& g, Fail& f, const std::function<void(const Pos&, int)>& each = nullptr) {
   if(!checkVariant(q, f))
     return false;
@@ -296,6 +335,17 @@ bool buildPosition(const json& q, Game& g, Fail& f, const std::function<void(con
     }
     for(size_t i = 0; i < moves->size(); i++) {
       const json& m = (*moves)[i];
+      if(m.is_string() && m.get<string>() == PASS) {
+        const string refusal = passRefusal(g.board.pos);
+        if(!refusal.empty()) {
+          f = {"moves", "move " + std::to_string(i) + ": " + refusal};
+          return false;
+        }
+        passTurn(g);
+        if(each)
+          each(g.board.pos, tak::GameRules::PASS_ACTION);
+        continue;
+      }
       string why = "moves are strings";
       const int action = m.is_string() ? tak::GameRules::parse_action(g.board.pos, m.get<string>(), &why) : -1;
       if(action < 0) {
@@ -367,9 +417,10 @@ json boardFields(const Pos& p, double komi) {
 }
 
 // Whether the action that took `before` to `after` flattened a wall: a spread whose last piece, a capstone, landed on
-// a wall. Only that move lands on a wall.
+// a wall. Only that move lands on a wall. A pass flattens nothing.
 bool flattened(const Pos& before, const Pos& after, int action) {
-  return tak::action_channel(action) >= 3 && (before.walls & after.historyLanded[0]) != 0;
+  return action != tak::GameRules::PASS_ACTION && tak::action_channel(action) >= 3 &&
+         (before.walls & after.historyLanded[0]) != 0;
 }
 
 // Every legal move of p in PTN's short form, sorted.
@@ -713,8 +764,8 @@ json describe(const json& q) {
 
 // Every position of a game in one request: the start and "moves" as describe's, played once. "from" (default 0) is
 // the first position in the reply: 0 is the position before the moves, k the position after k moves. Each position
-// has the board's fields (boardFields), the move to it in PTN's short form ("move") and whether it flattened a wall
-// ("flattened"). Those two are null for the position before the moves.
+// has the board's fields (boardFields), the move to it in PTN's short form or "pass" ("move") and whether it flattened
+// a wall ("flattened"). Those two are null for the position before the moves.
 json describeGame(const json& q) {
   int from = 0;
   if(const json* fr = field(q, "from")) {
@@ -773,6 +824,9 @@ json play(const json& q) {
   const json* m = field(q, "move");
   if(m == nullptr || !m->is_string())
     return errorReply(q["id"], {"move", "play needs a move"});
+  if(m->get<string>() == PASS)
+    return {{"id", q["id"]}, {"legal", false},
+            {"why", "the rules have no pass: \"pass\" in moves gives the position with the other player to move"}};
   string why;
   const int action = tak::GameRules::parse_action(g->board.pos, m->get<string>(), &why);
   if(action < 0)
@@ -952,7 +1006,7 @@ json analysisReply(const json& q, const Game& g, bool during) {
   renameFields(rootInfo);
   rootInfo["currentPlayer"] = PLAYERS[g.pla() == P_BLACK ? 0 : 1];
   json reply = {
-    {"id", q["id"]}, {"isDuringSearch", during}, {"turnNumber", g.hist.moveHistory.size()}, {"engine", engineTag()},
+    {"id", q["id"]}, {"isDuringSearch", during}, {"turnNumber", g.played}, {"engine", engineTag()},
     {"rootInfo", std::move(rootInfo)}, {"moveInfos", std::move(out["moveInfos"])},
   };
   if(flag(q, "chooseMove") && !during) {
