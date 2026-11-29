@@ -14,7 +14,7 @@
 //   works before tak-start too (no network, no settings).
 // - boardsize N: a new game on the N x N board, from its standard start (3 to the build's largest board, 6 for the
 //   trained networks: 5 or 6). The komi stays.
-// - komi K: the komi, a multiple of half a flat, added to Black's flat count, from minus to plus the board's squares.
+// - komi K: the komi, a multiple of half a flat, added to Black's flat count, bounded by the board's squares and 15 flats.
 //   It stays through clear_board, boardsize and a new start. GTP's komi is Tak's: KataGo's White is Tak's Black.
 // - play COLOR MOVE, genmove COLOR, undo, clear_board: KataGo's, with PTN's moves. undo takes back one move.
 // - tak-set-game [MOVE ...]: a new game from the standard start of the board's size with the moves played, as
@@ -26,7 +26,7 @@
 //   reason (game/tak/positioncheck.h), as the engine protocol refuses it, and a TPS that does not read with the
 //   reader's error. A refused position leaves the game as it was.
 // - kata-set-param SETTING VALUE: maxVisits and the chosen move's settings (chosenMoveTemperature and the other
-//   chosenMove* settings), each in the range of KataGo's config reader.
+//   chosenMove* settings), each in the range of KataGo's config reader. The browser caps maxVisits at 8192.
 // - kata-time_settings ... and time_left COLOR TIME STONES, with a host that takes the clock (the native engine):
 //   KataGo's. GTP's clock then sets each search's time.
 // - kata-get-param, kata-get-params, protocol_version, name, version, quit: KataGo's. list_commands and known_command
@@ -34,7 +34,7 @@
 // Every other command is refused ("? unknown command"), in both hosts: the browser module has no WebAssembly
 // exceptions, so a throw stops it, and KataGo's handlers of other commands throw on their arguments or on files.
 // genmove searches until maxVisits or the clock's time, with the tree kept from move to move. Resignation is off
-// (GTP's default).
+// (forced off at the session's start).
 //
 // The session keeps the game's position beside GTP's, to read the moves and check them before GTP gets them: Board's
 // constructor throws on a size that Tak has not, and the session refuses it first.
@@ -51,7 +51,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <sstream>
 #include <string>
 #include <type_traits>
@@ -209,9 +208,8 @@ string start(const vector<string>& args) {
   const string notReady = HOST->notReady();
   if(!notReady.empty())
     return fail(notReady);
-  char* end = nullptr;
-  const unsigned long long seed = std::strtoull(args[1].c_str(), &end, 10);
-  if(end == args[1].c_str() || *end != '\0' || args[1][0] == '-')
+  uint64_t seed = 0;
+  if(!Global::tryStringToUInt64(args[1], seed))
     return fail("the seed is not a whole number: " + args[1]);
   int64_t threads = 1;
   if(args.size() == 3 && (!Global::tryStringToInt64(args[2], threads) || threads < 1 || threads > HOST->maxThreads()))
@@ -233,6 +231,9 @@ string start(const vector<string>& args) {
     {"searchRandSeed", "practice:" + std::to_string(seed)},
     {"nnRandSeed", "practice:" + std::to_string(seed)},
     {"requireMaxBoardSize", "false"},
+    {"ignoreGTPAndForceKomi", ""},  // Every game's komi comes from the practice client.
+    {"allowResignation", "false"},
+    {"resignThreshold", "-1.0"},  // GTP reads this whenever allowResignation is present, even when false.
   });
   NETWORK = HOST->network(SESSION);
   START = new tak::Position();
@@ -251,27 +252,28 @@ string setParam(const vector<string>& args, const string& line) {
   for(const Setting& s : SETTINGS) {
     if(args[1] != s.key)
       continue;
+    const double hi = args[1] == "maxVisits" && !HOST->clock() ? 8192.0 : s.hi;
     bool good;
     if(s.whole) {
       int64_t x = 0;
-      good = Global::tryStringToInt64(args[2], x) && x >= s.lo && x <= s.hi;
+      good = Global::tryStringToInt64(args[2], x) && x >= s.lo && x <= hi;
     }
     else {
       double x = 0;
-      good = Global::tryStringToDouble(args[2], x) && x >= s.lo && x <= s.hi;  // NaN fails both comparisons
+      good = Global::tryStringToDouble(args[2], x) && x >= s.lo && x <= hi;  // NaN fails both comparisons
     }
     if(!good)
       return fail(args[1] + " is " + (s.whole ? "a whole number from " + Global::int64ToString(int64_t(s.lo)) + " to " +
-                                                  Global::int64ToString(int64_t(s.hi))
+                                                  Global::int64ToString(int64_t(hi))
                                               : "a number from " + Global::doubleToString(s.lo) + " to " +
-                                                  Global::doubleToString(s.hi)));
+                                                  Global::doubleToString(hi)));
     return engine(line);
   }
   return fail("the settings are maxVisits and the chosenMove* settings, not " + args[1]);
 }
 
 string info() {
-  json reply = {{"interface", INTERFACE_VERSION}, {"build", HOST->build()}, {"rules", RULES}};
+  json reply = {{"interface", INTERFACE_VERSION}, {"build", HOST->build()}, {"rules", RULES}, {"config", "gtp_tak.cfg"}};
   if(SESSION == nullptr) {
     reply["network"] = nullptr;
     reply["settings"] = nullptr;
@@ -279,9 +281,11 @@ string info() {
   else {
     reply["network"] = {{"name", NETWORK.name}, {"sha256", NETWORK.sha256}, {"bytes", NETWORK.bytes}};
     const string params = engine("kata-get-params");
-    json settings = failed(params) ? json() : json::parse(text(params), nullptr, false);
-    if(settings.is_discarded())
-      settings = json();
+    if(failed(params))
+      return params;
+    json settings = json::parse(text(params), nullptr, false);
+    if(!settings.is_object())
+      return fail("the engine returned invalid search settings");
     settings["seed"] = std::to_string(SEED);
     settings["threads"] = THREADS;
     settings["boardSize"] = SIZE;
@@ -348,7 +352,7 @@ string genmove(const vector<string>& args) {
     return response;
   const string move = text(response);
   if(move == "resign")
-    return ok(move);  // the play settings turn it off
+    return fail("the engine tried to resign");
   int action = -1;
   if(!tak::GameRules::parse_protocol_text(move, action) || !tak::GameRules::is_legal(*POS, action)) {
     // Not a move of the game (a pass): GTP's game goes back to the session's.
@@ -484,6 +488,8 @@ std::string TakPractice::handle(const std::string& line, bool& quit) {
     return undo();
   if(command == "kata-set-param")
     return setParam(args, line);
+  if(command == "time_left" && args.size() >= 2 && playerOf(args[1]) < 0)
+    return fail("the colour is b (White, who moves first) or w (Black), not '" + args[1] + "'");
   const string response = GTPSessions::handle(SESSION, line, quit);
   if(!failed(response) && command == "clear_board")
     newGame();
