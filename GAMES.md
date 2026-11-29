@@ -122,6 +122,14 @@ Blueprints' own files:
 | `command/blueprintsprotocol.cpp`, `.h` | Blueprints' engine protocol (the engine repository's `games/blueprints/README.md`, "The browser build"): Enclosure's requests in strategyjam.org's moves, with a placement outside the view played through `place_at_site`, the cells and the hands in the site's form, each move's footprint, captured cells and points, an edit's values, and the ownership with its view's place. An analysis searches the root's views (`rootViews`, `program/rootviews.cpp`) in slices, and `describe` gives the cover. The WebAssembly module builds it too. |
 | `command/blueprintsengine.cpp` | The protocol's native command, `katago blueprints-engine` (a `GameCommand`). |
 
+Tak's own files:
+
+| File | What it is |
+|---|---|
+| `command/takprotocol.cpp`, `.h` | Tak's engine protocol, Takumi's (the engine repository's `games/tak/docs/design/12-browser-module.md`): Enclosure's requests in PTN's moves and TPS's positions, with each square's stack, the reserves, the outcome's kind, whether a move flattened a wall, the position check (`game/tak/positioncheck.h`) and the draw chance. |
+| `command/takengine.cpp` | The protocol's native command, `katago tak-engine` (a `GameCommand`). |
+| `tests/tak/testpositioncheck.cpp` | The position check's reasons on hand-made positions, standalone (`g++ -std=c++17 -iquote . tests/tak/testpositioncheck.cpp`). |
+
 **The check** (`cpp/tests/checkgamelayer.py`, Python's standard library only) fails when a file outside the game layer:
 
 - names a game's namespace (`enclosure::`, `namespace enclosure`, `using namespace enclosure`, an alias such as
