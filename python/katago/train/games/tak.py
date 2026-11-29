@@ -127,15 +127,17 @@ def apply_symmetry_policy_targets(policy, symmetry, binary_inputs, global_inputs
 
 
 @functools.lru_cache(maxsize=None)
-def _patterns():
+def _patterns(device):
     """Each drop pattern's pieces and steps (C++ pattern_pieces, pattern_steps): a pickup of k pieces has the patterns
     2^(k-1) - 1 to 2^k - 2, and a step ends at each 1 bit of the pattern's code, and at the last piece."""
-    pieces, steps = [], []
-    for pattern in range(NUM_PATTERNS):
-        k = (pattern + 1).bit_length()
-        pieces.append(k)
-        steps.append(bin(pattern + 1 - 2 ** (k - 1)).count("1") + 1)
-    return torch.tensor(pieces), torch.tensor(steps)
+    # The code's bit length is the pickup. Its top bit counts the last step in the population count.
+    # Device factories avoid copying CPU constants into an eager CUDA loss pass.
+    codes = torch.arange(1, NUM_PATTERNS + 1, device=device)
+    pieces, steps = torch.zeros_like(codes), torch.zeros_like(codes)
+    for bit in range(MAX_BOARD_LEN):
+        pieces += (codes >= 2 ** bit).to(codes.dtype)
+        steps += (codes >> bit) & 1
+    return pieces, steps
 
 
 def policy_mask(on_board):
@@ -157,7 +159,7 @@ def policy_mask(on_board):
                 shifted.narrow(dim, 1, MAX_BOARD_LEN - 1).copy_(reach.narrow(dim, 0, MAX_BOARD_LEN - 1))
             reach = shifted & on
             room[:, d] += reach
-    pieces, steps = (t.to(device) for t in _patterns())
+    pieces, steps = _patterns(device)
     fits = steps[None, :, None, None, None] <= room[:, None]           # (N, pattern, direction, y, x)
     fits = fits & (pieces[None, :] <= side[:, None])[:, :, None, None, None] & on[:, None, None]
     spreads = fits.reshape(n, NUM_PATTERNS * DIRECTIONS, MAX_BOARD_LEN, MAX_BOARD_LEN)

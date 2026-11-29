@@ -143,7 +143,10 @@ A module may also give these optional members (mask_targets and loss_coefficient
                         a game that trains several sizes in one network (metrics_pytorch: SIZE_METRICS). For each side
                         N, each loss of SIZE_METRICS summed over the rows of that size as KEY_NxN, and the rows of that
                         size as rows_NxN, in metrics_train.json and metrics_val.json. A row's size is the area of its
-                        on-board plane (N * N points). Tak: (5, 6). Default: (), and the records hold no such key
+                        on-board plane (N * N points). An area outside these sizes fails a device assertion.
+                        Fixed-length masks select each size's weighted row results and carrying weights.
+                        Ranking losses rkloss and swkloss regroup rows and are not additive, so they stay pooled only.
+                        Tak: (5, 6). Default: (), and the records hold no such key
                         (metrics_by_size).
 """
 

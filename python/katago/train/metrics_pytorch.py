@@ -35,10 +35,11 @@ SOFTMAX_POLICY_OUTPUTS = 6
 # KataGame fork (abscls-shfz.45): the results that a game with METRICS_BY_SIZE (katago/train/games) also gives for each
 # board size, as KEY_NxN_sum: the losses of the engine repository's dashboard cards (core/dashboard.html), the ending's
 # accuracy, and the weights of the rows that carry each card's target (fpw for fploss, endw for endloss and endacc1).
+# Ranking losses regroup rows and are not additive, so rkloss and swkloss stay pooled only.
 SIZE_METRICS = (
     "p0loss", "vloss", "oloss", "sbpdfloss", "leadloss", "tdvloss1", "tdvloss2", "tdvloss3", "tdsloss",
     "fploss", "fpw", "skloss", "skw", "sloss", "sw", "iloss", "iw",
-    "rgloss", "rkloss", "rgrows", "swloss", "swkloss", "swrows",
+    "rgloss", "rgrows", "swloss", "swrows",
     "intaloss", "intarows", "intbloss", "intbrows", "endloss", "endacc1", "endw",
 )
 
@@ -707,17 +708,8 @@ class Metrics:
 
         if self.metrics_by_size:
             results.update(self.metrics_by_size_batchwise(
-                raw_model,
                 model_output_postprocessed_byheads[0],
                 batch,
-                is_training=is_training,
-                soft_policy_weight_scale=soft_policy_weight_scale,
-                disable_optimistic_policy=disable_optimistic_policy,
-                meta_kata_only_soft_policy=meta_kata_only_soft_policy,
-                value_loss_scale=value_loss_scale,
-                td_value_loss_scales=td_value_loss_scales,
-                seki_loss_scale=seki_loss_scale,
-                variance_time_loss_scale=variance_time_loss_scale,
             ))
 
         # Only the aggregate loss participates in backward. Keeping every
@@ -728,37 +720,106 @@ class Metrics:
                 results[key] = value.detach()
         return results
 
-    def metrics_by_size_batchwise(self, raw_model, model_output_postprocessed, batch, **loss_args):
-        """KataGame fork (abscls-shfz.45): for each side N of the game's METRICS_BY_SIZE, the main heads' results of
-        SIZE_METRICS over the rows of that size as KEY_NxN_sum, and the count of those rows as rows_NxN_sum. A row's
-        size is the area of its on-board plane (input plane 0). The results are those of the batch with each row's
-        weight C25 kept on the rows of the size and 0 on the others. So each is its pooled result's sum over the rows of
-        the size, and the sizes' sums add up to the pooled sum, but for the regret ranking losses (rkloss, swkloss):
-        each ranks its rows in groups, so a size's ranks the size's rows among themselves. No gradient: loss_sum does
-        not read them. The trainer logs each _sum divided by all the batch's rows, as the pooled losses, so KEY_NxN
-        divided by rows_NxN is the size's loss per row, and by the size's weight key (fpw_NxN, ...) per row that carries
-        the target."""
-        on_board = torch.sum(batch["binaryInputNCHW"][:, 0], dim=(1, 2))
-        global_targets = batch["globalTargetsNC"]
-        out = {}
+    def metrics_by_size_batchwise(self, model_output_postprocessed, batch):
+        """Main-head additive sums KEY_NxN_sum and raw row counts rows_NxN_sum for METRICS_BY_SIZE.
+
+        Compute each row's result once, then reduce it with fixed-length size masks. Masking a weighted result is
+        equivalent to masking its C25, including each carrying weight. Ranking losses stay pooled only.
+        Plane 0 gives each row's area. The device assertion rejects unconfigured areas without a CUDA host sync.
+        No gradient reads these sums. The log divides them by all rows, as it divides their pooled counterparts.
+        """
         with torch.no_grad():
-            for side in self.metrics_by_size:
-                rows = (on_board == side * side).to(global_targets.dtype)
-                sized_targets = global_targets.clone()
-                sized_targets[:, 25] = global_targets[:, 25] * rows
-                sized = self.metrics_dict_batchwise_single_heads_output(
-                    raw_model,
-                    model_output_postprocessed,
-                    {**batch, "globalTargetsNC": sized_targets},
-                    is_intermediate=False,
-                    include_model_norms=False,
-                    **loss_args,
-                )
+            (
+                policy_logits, value_logits, td_value_logits, pred_td_score, ownership_pretanh, pred_scoring,
+                futurepos_pretanh, seki_logits, _, _, pred_lead, _, _, _, scorebelief_logits, pred_regret, _,
+                pred_swing, _, pred_intrinsic, ending_logits,
+            ) = model_output_postprocessed
+            binary = batch["binaryInputNCHW"]
+            targets = batch["globalTargetsNC"]
+            value_targets = batch["valueTargetsNCHW"]
+            mask = binary[:, 0].contiguous()
+            on_board = mask.sum(dim=(1, 2))
+            size_rows = tuple(on_board == side * side for side in self.metrics_by_size)
+            # Keep the invariant check on the device: a Python bool would synchronize each CUDA batch.
+            torch._assert_async(torch.stack(size_rows).any(dim=0).all(),
+                                f"on-board plane area is outside METRICS_BY_SIZE {self.metrics_by_size}")
+
+            global_weight = targets[:, 25]
+            ownership_weight = targets[:, 27] if self.writes_ownership else torch.zeros_like(global_weight)
+            slots_weight = 1.0 - targets[:, 35] if self.ending_classes > 0 else targets[:, 27]
+            seki_weight = slots_weight * targets[:, 68]
+            income_weight = slots_weight * targets[:, 69]
+            policy_target, has_policy = normalized_policy_target(batch["policyTargetsNCMove"][:, 0])
+            player_logits = policy_logits[:, 0]
+            static = None if self.policy_mask is None else self.policy_mask(mask)
+            if static is not None:
+                player_logits = player_logits.masked_fill(~static.to(torch.bool), MASKED_POLICY_LOGIT)
+            td_target = torch.stack((targets[:, 4:7], targets[:, 8:11], targets[:, 12:15]), dim=1)
+            td_losses = self.loss_td_value_samplewise(td_value_logits, td_target, 1.0 - targets[:, 24], global_weight)
+            # The same C2-3 loss as loss_futurepos_samplewise, with device-created factors to avoid a constant upload.
+            future_factors = (1.0 - 0.75 * torch.arange(
+                2, device=futurepos_pretanh.device, dtype=futurepos_pretanh.dtype)).view(1, 2, 1, 1)
+            future_error = torch.square(torch.tanh(futurepos_pretanh[:, :2]) - value_targets[:, 2:4])
+            future_loss = (future_error * mask.unsqueeze(1) * future_factors).sum(dim=(1, 2, 3))
+            future_loss = (self.loss_coefficients["futurepos"] * global_weight * targets[:, 33]
+                           * (future_loss / torch.sqrt(self.spatial_area(on_board))))
+
+            samplewise = {
+                "p0loss": self.loss_policy_player_samplewise(
+                    player_logits, policy_target, targets[:, 26] * has_policy, global_weight),
+                "vloss": self.loss_value_samplewise(value_logits, targets[:, :3], 1.0 - targets[:, 35], global_weight),
+                "oloss": self.loss_ownership_samplewise(
+                    ownership_pretanh, value_targets[:, 0] / 120.0, ownership_weight, mask, on_board, global_weight),
+                "sbpdfloss": self.loss_scorebelief_pdf_samplewise(
+                    scorebelief_logits, batch["scoreDistrN"] / 100.0, targets[:, 27], global_weight),
+                "leadloss": self.loss_lead_samplewise(pred_lead, targets[:, 21], targets[:, 29], global_weight),
+                "tdvloss1": td_losses[:, 0],
+                "tdvloss2": td_losses[:, 1],
+                "tdvloss3": td_losses[:, 2],
+                "tdsloss": self.loss_td_score_samplewise(
+                    pred_td_score, torch.stack((targets[:, 7], targets[:, 11], targets[:, 15]), dim=1),
+                    targets[:, 27], global_weight),
+                "fploss": future_loss,
+                "fpw": targets[:, 33] * global_weight,
+                "skloss": self.loss_edgecut_samplewise(
+                    seki_logits, value_targets[:, 1], seki_weight, mask, on_board, global_weight),
+                "skw": seki_weight * global_weight,
+                "sloss": self.loss_scoring_samplewise(
+                    pred_scoring, value_targets[:, 4] / 120.0, targets[:, 34], mask, on_board, global_weight),
+                "sw": targets[:, 34] * global_weight,
+                "iloss": self.loss_income_samplewise(
+                    futurepos_pretanh[:, 2:4], value_targets[:, 5:7] / 120.0, income_weight, mask, on_board,
+                    global_weight, None if self.income_mask is None else self.income_mask(binary)),
+                "iw": income_weight * global_weight,
+                "rgloss": self.loss_regret_value_samplewise(pred_regret, targets[:, 70], targets[:, 71], global_weight),
+                "rgrows": targets[:, 71] * global_weight,
+                "swloss": self.loss_regret_value_samplewise(pred_swing, targets[:, 72], targets[:, 73], global_weight),
+                "swrows": targets[:, 73] * global_weight,
+                "intaloss": self.loss_intrinsic_samplewise(
+                    pred_intrinsic[:, 0], targets[:, 80], targets[:, 81], global_weight),
+                "intarows": targets[:, 81] * global_weight,
+                "intbloss": self.loss_intrinsic_samplewise(
+                    pred_intrinsic[:, 1], targets[:, 82], targets[:, 83], global_weight),
+                "intbrows": targets[:, 83] * global_weight,
+            }
+            if ending_logits.shape[1] > 0:
+                target_ending = targets[:, games.ENDING_CLASS_TARGET].long()
+                ending_weight = targets[:, games.ENDING_WEIGHT_TARGET] * global_weight
+                samplewise.update({
+                    "endloss": self.loss_ending_samplewise(
+                        ending_logits, target_ending, targets[:, games.ENDING_WEIGHT_TARGET], global_weight),
+                    "endacc1": ending_weight * (ending_logits.argmax(dim=1) == target_ending),
+                    "endw": ending_weight,
+                })
+
+            out = {}
+            for side, selected in zip(self.metrics_by_size, size_rows):
+                rows = selected.to(global_weight.dtype)
                 suffix = f"_{side}x{side}_sum"
-                out["rows" + suffix] = torch.sum(rows)
+                out["rows" + suffix] = rows.sum()
                 for key in SIZE_METRICS:
-                    if key + "_sum" in sized:
-                        out[key + suffix] = sized[key + "_sum"]
+                    if key in samplewise:
+                        out[key + suffix] = (samplewise[key] * rows).sum()
         return out
 
     def metrics_dict_batchwise_single_heads_output(
