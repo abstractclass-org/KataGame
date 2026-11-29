@@ -273,6 +273,7 @@ Current fields are:
       * `thisHash` - A string that will with extremely high probability be unique for each distinct (board position, player to move, simple ko ban) combination.
       * `symHash` - Like `thisHash` except the string will be the same between positions that are symmetrically equivalent. Does NOT necessarily take into account superko.
       * `currentPlayer` - The current player whose possible move choices are being analyzed, `"B"` or `"W"`.
+      * `noResultValue` - The searched probability of a no result, as each move's `noResultValue`. Only present if `includeNoResultValue` was true. In KataGame, the probability of a draw in a game whose draws are no results (`GAMES.md`, `DRAWS_AS_NO_RESULT`).
       * `rawWinrate` - The winrate prediction of the neural net by itself, without any search.
       * `rawLead` - The lead prediction of the neural net by itself, without any search.
       * `rawScoreSelfplay` - The selfplay score prediction of the neural net by itself, without any search.

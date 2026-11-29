@@ -2138,6 +2138,10 @@ bool Search::getAnalysisJson(
     rootInfo["scoreSelfplay"] = Global::roundDynamic(scoreMean*flipFactor,OUTPUT_PRECISION);
     rootInfo["scoreLead"] = Global::roundDynamic(lead*flipFactor,OUTPUT_PRECISION);
     rootInfo["scoreStdev"] = Global::roundDynamic(rootVals.expectedScoreStdev,OUTPUT_PRECISION);
+    //KataGame fork (abscls-shfz.24): the root's searched no-result share, as each move's, on the same request. In a
+    //game whose draws are a class of their own (GAMES.md), it is the chance of a draw.
+    if(includeNoResultValue)
+      rootInfo["noResultValue"] = Global::roundDynamic(rootVals.noResultValue,OUTPUT_PRECISION);
     rootInfo["utility"] = Global::roundDynamic(utility*flipFactor,OUTPUT_PRECISION);
 
     if(nnOutput != NULL) {

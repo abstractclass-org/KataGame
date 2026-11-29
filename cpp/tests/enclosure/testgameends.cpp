@@ -17,8 +17,8 @@
 //    KataGo's rule, no kind, and never a no result.
 // 2. The evaluator: the no-result output is kept for a game with draws as a class. In every other game it is 0 under
 //    the default rules (positional ko) and kept under a simple ko, as KataGo does. The three outputs sum to 1.
-// 3. The search: the value of each terminal child of the positions before the end (win-loss and no result), and that a
-//    draw is worth half a win.
+// 3. The search: the value of each terminal child of the positions before the end (win-loss and no result), that a
+//    draw is worth half a win, and the root's searched no-result share in the analysis (rootInfo's noResultValue).
 // 4. Self-play: a game's value targets (the last one is the result) and its rows (C0-2, C20, C27, C52 and C62), for games
 //    that end by their rules and for games at the move cap, with RGSC's outcome of each (Rgsc::gameOutcome).
 // 5. The targets of one ending (GameInterface::endingClasses), in the same rows: which rows hold the score's targets
@@ -386,11 +386,41 @@ static SearchParams testParams(int64_t visits) {
   return params;
 }
 
+//The root's searched no-result share in the analysis (Search::getAnalysisJson, abscls-shfz.24): with
+//includeNoResultValue, rootInfo's noResultValue is the pruned root values' (getPrunedRootValues), which the winrate
+//beside it comes from, and each move's is its child's. Without it, neither shows, so other replies stay as they were.
+static void checkRootNoResult(const Search& bot, int g, int& rootDraws) {
+  const string where = "the analysis of game " + to_string(g);
+  nlohmann::json with, without;
+  ReportedSearchValues values;
+  check(bot.getAnalysisJson(P_WHITE, 1, false, false, false, false, false, false, false, true, with) &&
+          bot.getAnalysisJson(P_WHITE, 1, false, false, false, false, false, false, false, false, without) &&
+          bot.getPrunedRootValues(values),
+        where + ": no analysis");
+  if(!with.contains("rootInfo") || !with["rootInfo"].contains("noResultValue")) {
+    check(false, where + ": rootInfo has no noResultValue");
+    return;
+  }
+  const double root = with["rootInfo"]["noResultValue"].get<double>();
+  check(std::fabs(root - values.noResultValue) < 1e-6,
+        where + ": rootInfo's noResultValue " + to_string(root) + ", the root's " + to_string(values.noResultValue));
+  check(root >= 0.0 && root <= 1.0, where + ": rootInfo's noResultValue " + to_string(root));
+  check(DRAW_CLASS || root == 0.0, where + ": a no result in a game without draws as a class");
+  check(!without["rootInfo"].contains("noResultValue"), where + ": noResultValue without includeNoResultValue");
+  for(const auto& mi : with["moveInfos"])
+    check(mi.contains("noResultValue"), where + ": a move without noResultValue");
+  for(const auto& mi : without["moveInfos"])
+    check(!mi.contains("noResultValue"), where + ": a move's noResultValue without includeNoResultValue");
+  if(root > 0.01)
+    rootDraws++;
+}
+
 //The children that end the game, of the positions one move before the end of random games.
 static void checkSearch(NNEvaluator* nnEval, Logger& logger, int games, Ends& ends) {
   Rand rand("testgameends search");
   const SearchParams params = testParams(60);
   check(params.noResultUtilityForWhite == 0.0, "noResultUtilityForWhite is not 0 by default");
+  int rootDraws = 0;  //the roots whose searched no-result share is over 1%
   for(int g = 0; g < games; g++) {
     Rules rules;
     rules.komi = g % 2 == 0 ? 0.0f : 0.5f;
@@ -405,6 +435,7 @@ static void checkSearch(NNEvaluator* nnEval, Logger& logger, int games, Ends& en
     Search bot(params, nnEval, &logger, "testgameends search " + to_string(g));
     bot.setPosition(before.nextPla(), before, histBefore);
     bot.runWholeSearch(before.nextPla());
+    checkRootNoResult(bot, g, rootDraws);
     ConstSearchNodeChildrenReference children = bot.rootNode->getChildren();
     const int numChildren = children.iterateAndCountChildren();
     for(int i = 0; i < numChildren; i++) {
@@ -430,6 +461,7 @@ static void checkSearch(NNEvaluator* nnEval, Logger& logger, int games, Ends& en
       ends.add(e);
     }
   }
+  printf("the search: %d roots of %d with a searched no-result share over 1%%\n", rootDraws, games);
 }
 
 struct RowCounts {
