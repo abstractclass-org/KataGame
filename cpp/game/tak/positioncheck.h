@@ -10,18 +10,23 @@
 // format error of parse_position, not a reason. Each condition holds in every game for the reason that its text gives:
 // - opening (ply 0 and ply 1): the board is empty before the first ply, and holds one black flat after it, since
 //   White's first ply places a flat of Black's (the swap).
+// - drawClock: the clock is at most 50 and at most the plies after the two opening placements.
 // - stones, capstones: a player places only its own reserve, the size's stones and capstones (STONES, CAPSTONES).
-// - opening (ply 2 and later): the opening places a flat of each colour, and no piece leaves the board, so each colour
-//   has a piece on it.
+// - opening (ply 2 and later): the opening places a flat of each colour. No flat becomes a wall or a capstone, and no
+//   piece leaves the board, so each colour still has a flat stone (possibly covered).
 // - placements: a colour's pieces are the flat that the opponent placed for it in the opening, and at most one for each
 //   of its player's turns after the opening. The plies of the draw clock (the plies since the last placement or
 //   flattening) placed nothing, so only the turns before them count.
 // - stacks: only a spread makes a square hold more than one piece, and a spread drops on at most size - 1 squares. The
 //   spreads are the plies after the opening that placed no piece: the plies minus the pieces on the board.
-// The reasons come in this order, White's before Black's. Before the opening's end, the opening's reason is the only one.
+// - plies: each placement or flattening resets the clock before it reaches 50. Each non-opening stone can have been
+//   placed as a wall and flattened at most once, and a wall still standing has not been flattened. Without a capstone,
+//   no flattening was possible. Allow a final 50 plies: a plain TPS does not record the clock, and its default 0
+//   does not prove that the last move reset it.
 
 #include "gamerules.h"
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -41,7 +46,7 @@ inline const char* NAME[2] = {"White", "Black"};
 // the draw clock (the optional fourth field, 0 without it).
 struct Counts {
   int size = 0, ply = 0, drawClock = 0;
-  int stones[2] = {0, 0}, capstones[2] = {0, 0};
+  int stones[2] = {0, 0}, capstones[2] = {0, 0}, walls[2] = {0, 0};
   int height[NUM_POINTS] = {};
   uint64_t of[2] = {0, 0};  // the squares that hold a piece of each colour
   uint64_t blackFlatTop = 0;  // the squares whose stack is one black flat
@@ -104,6 +109,8 @@ inline bool read_counts(const std::string& text, Counts& c) {
           c.capstones[colour]++;
         else
           c.stones[colour]++;
+        if(last == 'S' && k + 1 == n)
+          c.walls[colour]++;
         c.of[colour] |= bit(i);
       }
       c.height[i] = int(n);
@@ -151,16 +158,19 @@ inline std::vector<Reason> check(const Counts& c) {
   if(c.ply == 0) {
     if(on != 0)
       out.push_back({"opening", "Before the first ply, the board is empty", squares_of(on)});
-    return out;
   }
-  if(c.ply == 1) {
+  else if(c.ply == 1) {
     if(popcount(on) != 1 || c.blackFlatTop != on)
       out.push_back({"opening",
                      "After the first ply, the board holds one black flat: in the swap opening, White's first ply "
                      "places a flat of Black's",
                      squares_of(on)});
-    return out;
   }
+  if(c.drawClock > FIFTY_PLIES || c.drawClock > (c.ply < 2 ? 0 : c.ply - 2))
+    out.push_back({"drawClock",
+                   "The draw clock is at most 50 and at most the plies after the two opening placements", {}});
+  if(c.ply < 2)
+    return out;
   for(int colour = 0; colour < 2; colour++) {
     const std::string who = NAME[colour];
     if(c.stones[colour] > STONES[c.size])
@@ -182,6 +192,11 @@ inline std::vector<Reason> check(const Counts& c) {
                      std::string(NAME[colour]) + " has no piece on the board, but the opening places a flat of each colour "
                        "and no piece leaves the board",
                      {}});
+    else if(c.stones[colour] == c.walls[colour])
+      out.push_back({"opening",
+                     std::string(NAME[colour]) + " has no flat stone on the board, but the swap opening places a flat "
+                       "of each colour: no flat becomes a wall or a capstone, and no piece leaves the board",
+                     squares_of(c.of[colour])});
   // The plies before the draw clock's: placements happen at plies 2 to m - 1, White's at the even ones, Black's at the
   // odd ones.
   const int m = c.ply - c.drawClock;
@@ -217,6 +232,17 @@ inline std::vector<Reason> check(const Counts& c) {
                                     "), and a spread drops on at most " + plural(c.size - 1, "square"),
                    squares});
   }
+  const int pieces = c.pieces(0) + c.pieces(1);
+  const int stones = c.stones[0] + c.stones[1];
+  const int walls = c.walls[0] + c.walls[1];
+  const int flattenings = c.capstones[0] + c.capstones[1] > 0 ? std::max(0, stones - 2 - walls) : 0;
+  const int maxPly = 2 + FIFTY_PLIES * (std::max(0, pieces - 2) + flattenings + 1);
+  if(c.ply > maxPly)
+    out.push_back({"plies",
+                   "The ply number is " + std::to_string(c.ply) + ", but these pieces allow at most " +
+                     std::to_string(maxPly) + " plies before the 50-ply draw: the swap opening takes 2 plies, and each "
+                       "later placement or flattening permits at most 50 more, then at most 50 plies remain",
+                   {}});
   return out;
 }
 

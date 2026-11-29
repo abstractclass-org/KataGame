@@ -76,6 +76,9 @@ using std::vector;
 using Pos = tak::Position;
 namespace check = tak::position_check;
 
+#ifndef KATAGAME_NETWORK_BOARD_LEN
+#error "Takumi needs KATAGAME_NETWORK_BOARD_LEN from the trainer module's MAX_BOARD_LEN"
+#endif
 static_assert(std::is_same<GameRules, tak::GameRules>::value, "the protocol of Tak's build");
 
 namespace {
@@ -196,6 +199,15 @@ bool readStart(const json& q, Game& g, Pos& start, Fail& f) {
       return false;
     }
     const string text = p->get<string>();
+    std::istringstream tps(text);
+    string board;
+    tps >> board;
+    const int size = int(std::count(board.begin(), board.end(), '/')) + 1;
+    if(size > tak::MAX_LEN && size <= 8) {
+      f = {"size", "this build reads boards up to " + std::to_string(tak::MAX_LEN) + "x" +
+                     std::to_string(tak::MAX_LEN)};
+      return false;
+    }
     string why;
     check::Counts counts;
     const bool counted = check::read_counts(text, counts);
@@ -212,7 +224,7 @@ bool readStart(const json& q, Game& g, Pos& start, Fail& f) {
   }
   int size = tak::STANDARD_LEN;
   if(s != nullptr) {
-    if(!s->is_number_integer() || s->get<int>() < tak::MIN_LEN || s->get<int>() > tak::MAX_LEN) {
+    if(!s->is_number_integer() || *s < tak::MIN_LEN || *s > tak::MAX_LEN) {
       f = {"size", "the size is " + std::to_string(tak::MIN_LEN) + " to " + std::to_string(tak::MAX_LEN) +
                      ", the squares of a side"};
       return false;
@@ -581,17 +593,14 @@ json analysisReply(const json& q, const Game& g, bool during) {
   if(!E.search->getAnalysisJson(P_BLACK, pvLen, false, false, flag(q, "includeOwnership"), false,
                                 flag(q, "includeMovesOwnership"), false, flag(q, "includePVVisits"), true, out))
     return errorReply(q["id"], {"", "the search gave no analysis"});
-  json moveInfos = json::array();
-  for(json& mi : out["moveInfos"]) {
+  for(json& mi : out["moveInfos"])
     renameFields(mi);
-    moveInfos.push_back(std::move(mi));
-  }
   json rootInfo = std::move(out["rootInfo"]);
   renameFields(rootInfo);
   rootInfo["currentPlayer"] = PLAYERS[g.pla() == P_BLACK ? 0 : 1];
   json reply = {
     {"id", q["id"]}, {"isDuringSearch", during}, {"turnNumber", g.hist.moveHistory.size()}, {"engine", engineTag()},
-    {"rootInfo", std::move(rootInfo)}, {"moveInfos", std::move(moveInfos)},
+    {"rootInfo", std::move(rootInfo)}, {"moveInfos", std::move(out["moveInfos"])},
   };
   if(flag(q, "chooseMove") && !during) {
     // The move KataGo's GTP engine would play (Search::getChosenMoveLoc): a draw over the play selection values with
@@ -673,11 +682,11 @@ json analyze(const json& q) {
   Fail f;
   if(!buildPosition(q, *g, f))
     return errorReply(q["id"], f);
-  if(tak::GameRules::terminal(g->board.pos))
-    return errorReply(q["id"], {"position", "the game is over"});
   // A position that no game reaches gives numbers that mean nothing: refused, with its reasons (design 04).
   if(!g->reasons.empty())
     return errorReply(q["id"], {"position", g->reasons[0].text, reasonsJson(g->reasons)});
+  if(tak::GameRules::terminal(g->board.pos))
+    return errorReply(q["id"], {"position", "the game is over"});
   int visits = DEFAULT_VISITS;
   if(const json* v = field(q, "maxVisits")) {
     if(!v->is_number_integer() || v->get<int>() < 1)
