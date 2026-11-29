@@ -1,5 +1,5 @@
 // Tak's engine protocol, Takumi's: Enclosure's and Blueprints' (command/enclosureprotocol.cpp,
-// command/blueprintsprotocol.cpp, the engine repository's docs/design/04-notation-and-protocol.md), version 0.8.0, with
+// command/blueprintsprotocol.cpp, the engine repository's docs/design/04-notation-and-protocol.md), version 0.8.1, with
 // Tak's fields and PTN's moves. See takprotocol.h. The engine repository's games/tak/docs/design/12-browser-module.md
 // gives the fields and the reasons.
 //
@@ -17,10 +17,11 @@
 //                                                     clock, the outcome), every legal move, and "check": whether a
 //                                                     game can reach "position", with reasons
 //                                                     (game/tak/positioncheck.h). The analysis refuses a position that
-//                                                     no game reaches
+//                                                     no game reaches. With "facts", the exact facts that it asks
+//                                                     for (below)
 //   {"action": "describe_game", ..., "from"?}        every position of the game from "from" on, with the moves played
 //                                                     once: the board's fields, the move to each position and whether
-//                                                     it flattened a wall
+//                                                     it flattened a wall. With "facts", each position's facts
 //   {"action": "play", ..., "move"}                  whether the move is legal, whether it flattened a wall, the new
 //                                                     position and its outcome
 //   {"position" | "size", "komi", "moves", "maxVisits", ...}
@@ -28,6 +29,17 @@
 //                                                     "slice": {"visits": N} or {"ms": T}, one slice of it at a time
 //   {"action": "continue"}                           the next slice of the search with this id
 //   {"action": "terminate", "terminateId"}           ends that search; its last results, "terminated": true
+// The facts of a review, each only on request ("facts": {...}; game/tak/tinue.h and game/tak/facts.h):
+//   "tak": true          each player's moves that make its road at once (the player who does not move: as if the
+//                        mover passed); in describe_game, "missedRoad": the move to the position was no road win, and
+//                        its mover had one (null for the first position)
+//   "roads": true        each player's road groups with the edges they touch, the empty squares where a flat makes
+//                        its road, and the fewest placements that make its road with one such path (placements only)
+//   "tinue": true | {"plies", "quietPlies", "nodes", "tree", "attacker"}
+//                        whether the attacker (default: the mover) forces a road against every defence within the
+//                        plies: "proven" with the plies and the proof tree to the depth "tree", "none", or "not proven"
+//                        at the node limit
+//   "stacks": [squares]  each stack's pieces, its player, and each spread that it has with what the spread changes
 // A position is "position" (TPS, with the draw clock as an optional fourth field) or "size" (a size's standard start,
 // default 6), then "moves", each a move in PTN in any spelling that the rules part reads (tak::parse_ptn: any case, F,
 // a count of 1, the drops of one step, and the marks * ' " ! ?). The komi (default 0) is a multiple of half a flat,
@@ -52,8 +64,10 @@
 #include "../core/timer.h"
 #include "../game/board.h"
 #include "../game/boardhistory.h"
+#include "../game/tak/facts.h"
 #include "../game/tak/gamerules.h"
 #include "../game/tak/positioncheck.h"
+#include "../game/tak/tinue.h"
 #include "../neuralnet/nneval.h"
 #include "../program/setup.h"
 #include "../search/search.h"
@@ -84,10 +98,11 @@ static_assert(std::is_same<GameRules, tak::GameRules>::value, "the protocol of T
 namespace {
 
 // The interface's version (design 04, "Versioning"): 0.8.0, as Blueprints' build, whose position check it has
-// (describe gives the check, and the analysis of a position that no game reaches is refused with the reasons). It has
-// no views of the board, so a query's "rootViews" changes nothing. Its "drawChance" is a field that a client of 0.8.0
-// does not know, and ignores.
-const char* PROTOCOL = "0.8.0";
+// (describe gives the check, and the analysis of a position that no game reaches is refused with the reasons), and
+// 0.8.1 for the review's facts: describe's and describe_game's optional "facts", which a request without it does not
+// change. It has no views of the board, so a query's "rootViews" changes nothing. Its "drawChance" is a field that a
+// client of 0.8.0 does not know, and ignores.
+const char* PROTOCOL = "0.8.1";
 // The first build that searched as this one does (design 04, "The same search"), given as each reply's "search". A
 // change that can alter an analysis reply sets it to "", and the build then names itself. After that build's release,
 // it takes the released build's name.
@@ -297,19 +312,23 @@ bool buildPosition(const json& q, Game& g, Fail& f, const std::function<void(con
   return true;
 }
 
-// Each occupied square's stack, by its square in PTN: its pieces from the bottom to the top, each [colour, kind]. Only
-// the top piece can be a wall or a capstone.
+// A square's stack: its pieces from the bottom to the top, each [colour, kind]. Only the top piece can be a wall or a
+// capstone.
+json piecesJson(const Pos& p, int i) {
+  json pieces = json::array();
+  for(int depth = p.height[i] - 1; depth >= 0; depth--)
+    pieces.push_back({PLAYERS[tak::colour_at(p, i, depth)], KINDS[depth == 0 ? tak::kind_at(p, i) : tak::FLAT]});
+  return pieces;
+}
+
+// Each occupied square's stack, by its square in PTN.
 json stacksJson(const Pos& p) {
   json stacks = json::object();
   for(int y = 0; y < p.size; y++)
     for(int x = 0; x < p.size; x++) {
       const int i = tak::point(x, y);
-      if(p.height[i] == 0)
-        continue;
-      json pieces = json::array();
-      for(int depth = p.height[i] - 1; depth >= 0; depth--)
-        pieces.push_back({PLAYERS[tak::colour_at(p, i, depth)], KINDS[depth == 0 ? tak::kind_at(p, i) : tak::FLAT]});
-      stacks[tak::square_name(i)] = std::move(pieces);
+      if(p.height[i] != 0)
+        stacks[tak::square_name(i)] = piecesJson(p, i);
     }
   return stacks;
 }
@@ -366,16 +385,314 @@ vector<string> legalMoves(const Pos& p) {
   return legal;
 }
 
+// The exact facts of a review (games/tak/docs/design/12-browser-module.md, "Decision: the exact facts"), which describe
+// and describe_game give only on request: "facts" in the request, an object of the facts wanted.
+struct FactsRequest {
+  bool any = false, tak = false, roads = false, tinue = false;
+  tak::tinue::Settings solver;  // the tinue's plies, quietPlies and nodes
+  int tree = 3;                // the plies of the proof tree in the reply
+  int attacker = -1;           // the tinue's attacker: -1 for the player to move
+  vector<string> stacks;       // the squares whose stacks' facts are wanted
+};
+
+// The solver's defaults and bounds (the measures are in design 12, "The solver's cost"): taks only, as Topaz, to 13
+// plies. A search of quiet moves found no more proofs there, for far more nodes.
+const int TINUE_PLIES = 13;
+const int TINUE_QUIET_PLIES = 0;
+const uint64_t TINUE_NODES = 100000;
+const int TINUE_MOST_PLIES = 25;
+const uint64_t TINUE_MOST_NODES = 5000000;
+
+// A square's index from its name in PTN ("c3") on a board of the side n, or -1.
+int squareIndex(const string& name, int n) {
+  if(name.size() != 2 || name[0] < 'a' || name[0] >= 'a' + n || name[1] < '1' || name[1] >= '1' + n)
+    return -1;
+  return tak::point(name[0] - 'a', name[1] - '1');
+}
+
+// A whole number of a request in [lo, hi], into out; false when it is given and is not one.
+bool readBounded(const json& o, const char* key, long long lo, long long hi, long long& out) {
+  const json* v = field(o, key);
+  if(v == nullptr)
+    return true;
+  if(!v->is_number_integer() || v->get<long long>() < lo || v->get<long long>() > hi)
+    return false;
+  out = v->get<long long>();
+  return true;
+}
+
+// The request's "facts", if given, on a board of the side n.
+bool readFacts(const json& q, int n, FactsRequest& r, Fail& f) {
+  const json* fq = field(q, "facts");
+  if(fq == nullptr)
+    return true;
+  const string shape =
+    "facts is an object: \"tak\", \"roads\" (true), \"tinue\" (true or its settings), \"stacks\" (squares)";
+  if(!fq->is_object()) {
+    f = {"facts", shape};
+    return false;
+  }
+  r.any = true;
+  for(auto it = fq->begin(); it != fq->end(); ++it) {
+    const string& key = it.key();
+    const json& v = it.value();
+    if(key == "tak" || key == "roads") {
+      if(!v.is_boolean()) {
+        f = {"facts", key + " is true or false"};
+        return false;
+      }
+      (key == "tak" ? r.tak : r.roads) = v.get<bool>();
+    } else if(key == "stacks") {
+      if(!v.is_array()) {
+        f = {"facts", "stacks is a list of squares in PTN"};
+        return false;
+      }
+      for(const json& s : v)
+        if(!s.is_string() || squareIndex(s.get<string>(), n) < 0) {
+          f = {"facts", "stacks: " + s.dump() + " is not a square of this board"};
+          return false;
+        } else
+          r.stacks.push_back(s.get<string>());
+    } else if(key == "tinue") {
+      r.solver.plies = TINUE_PLIES;
+      r.solver.quietPlies = TINUE_QUIET_PLIES;
+      r.solver.nodes = TINUE_NODES;
+      if(v.is_boolean()) {
+        r.tinue = v.get<bool>();  // true: the defaults
+        continue;
+      } else if(v.is_object()) {
+        long long plies = TINUE_PLIES, quiet = TINUE_QUIET_PLIES, nodes = (long long)TINUE_NODES, tree = r.tree;
+        if(!readBounded(v, "plies", 1, TINUE_MOST_PLIES, plies) ||
+           !readBounded(v, "quietPlies", 0, TINUE_MOST_PLIES, quiet) ||
+           !readBounded(v, "nodes", 1, (long long)TINUE_MOST_NODES, nodes) ||
+           !readBounded(v, "tree", 0, TINUE_MOST_PLIES, tree)) {
+          f = {"facts", "tinue: plies (1 to " + std::to_string(TINUE_MOST_PLIES) + "), quietPlies, tree (0 to " +
+                          std::to_string(TINUE_MOST_PLIES) + ") and nodes (1 to " + std::to_string(TINUE_MOST_NODES) +
+                          ") are whole numbers"};
+          return false;
+        }
+        r.solver.plies = int(plies);
+        r.solver.quietPlies = int(quiet);
+        r.solver.nodes = uint64_t(nodes);
+        r.tree = int(tree);
+        if(const json* a = field(v, "attacker")) {
+          if(!a->is_string() || (*a != PLAYERS[0] && *a != PLAYERS[1])) {
+            f = {"facts", "tinue: attacker is \"white\" or \"black\""};
+            return false;
+          }
+          r.attacker = *a == PLAYERS[0] ? 0 : 1;
+        }
+        for(auto s = v.begin(); s != v.end(); ++s)
+          if(s.key() != "plies" && s.key() != "quietPlies" && s.key() != "nodes" && s.key() != "tree" &&
+             s.key() != "attacker") {
+            f = {"facts", "tinue's settings are plies, quietPlies, nodes, tree and attacker, not " + s.key()};
+            return false;
+          }
+      } else {
+        f = {"facts", "tinue is true, false or an object of its settings"};
+        return false;
+      }
+      r.tinue = true;
+    } else {
+      f = {"facts", "the facts are tak, roads, tinue and stacks, not " + key};
+      return false;
+    }
+  }
+  return true;
+}
+
+json squaresJson(uint64_t m) {
+  json out = json::array();
+  for(; m; m &= m - 1)
+    out.push_back(tak::square_name(__builtin_ctzll(m)));
+  return out;
+}
+
+json movesJson(const vector<int>& actions) {
+  json out = json::array();
+  for(int a : actions)
+    out.push_back(tak::GameRules::action_text(a));
+  return out;
+}
+
+// The position with `who` to move: p itself, or p with the other player to move (the facts of the player who does not
+// move are those of a pass, which the rules do not have).
+Pos withMover(const Pos& p, int who) { return tak::GameRules::next_player(p) == who ? p : tak::tinue::passed(p); }
+
+// "tak": each player's moves that make its road at once, the mover's now and the other's if the mover passed. In
+// describe_game, "missedRoad" says whether the move to this position was not a road win of its mover, who had one.
+json takJson(const Pos& p, const Pos* before, int action) {
+  json out = json::object();
+  vector<int> wins;
+  for(int who = 0; who < 2; who++) {
+    tak::tinue::road_wins(withMover(p, who), wins);
+    out[PLAYERS[who]] = movesJson(wins);
+  }
+  if(before != nullptr) {
+    if(action < 0)
+      out["missedRoad"] = nullptr;
+    else {
+      tak::tinue::road_wins(*before, wins);
+      out["missedRoad"] = !wins.empty() && std::find(wins.begin(), wins.end(), action) == wins.end();
+    }
+  }
+  return out;
+}
+
+// The edges that a road group touches, by their rank's number or their file's letter: "1" and the top rank's number,
+// "a" and the last file's letter.
+json edgesJson(int edges, int n) {
+  json out = json::array();
+  const string names[4] = {std::to_string(n), "1", string(1, char('a' + n - 1)), "a"};
+  for(int d : {3, 2, 1, 0})  // the first file, the last file, the first rank, the top rank
+    if(edges & (1 << d))
+      out.push_back(names[d]);
+  return out;
+}
+
+// "roads": each player's road groups with their edges, the empty squares where a flat completes its road, and the
+// fewest placements that make its road, with one such path.
+json roadsJson(const Pos& p) {
+  json out = json::object();
+  for(int who = 0; who < 2; who++) {
+    json groups = json::array();
+    for(const tak::facts::Group& g : tak::facts::groups(p, who))
+      groups.push_back({{"squares", squaresJson(g.squares)}, {"edges", edgesJson(g.edges, p.size)}});
+    const tak::facts::Placements fp = tak::facts::fewest_placements(p, who);
+    out[PLAYERS[who]] = {
+      {"groups", std::move(groups)},
+      {"completing", squaresJson(tak::roads(p, who).completing)},
+      {"fewestPlacements", fp.count < 0 ? json(nullptr)
+                                        : json({{"count", fp.count}, {"squares", squaresJson(fp.squares)},
+                                                {"counts", "placements only"}})},
+    };
+  }
+  return out;
+}
+
+// "stacks": each asked square's stack, or null for an empty square: its pieces, the player on top, whether that player
+// moves now, and each spread that it has (now, or after a pass of the mover) with what it changes: the top of each
+// square that it touches (null for a square that it empties), the flats on top after it, whether it flattens a wall,
+// and the outcome.
+json stackJson(const Pos& p, int i, double komi) {
+  if(p.height[i] == 0)
+    return nullptr;
+  const int owner = tak::colour_at(p, i, 0);
+  const Pos q = withMover(p, owner);
+  json spreads = json::array();
+  vector<int> actions;
+  if(q.ply >= 2 && !tak::GameRules::terminal(q))
+    tak::GameRules::legal_actions(q, actions);
+  for(int a : actions) {
+    if(tak::action_point(a) != i || tak::action_channel(a) < 3)
+      continue;
+    std::unique_ptr<Pos> r(new Pos(q));
+    tak::GameRules::play(*r, a);
+    json tops = json::object();
+    for(uint64_t m = r->historyLanded[0] | tak::bit(i); m; m &= m - 1) {
+      const int j = __builtin_ctzll(m);
+      tops[tak::square_name(j)] =
+        r->height[j] == 0 ? json(nullptr) : json({PLAYERS[tak::colour_at(*r, j, 0)], KINDS[tak::kind_at(*r, j)]});
+    }
+    spreads.push_back({
+      {"move", tak::GameRules::action_text(a)},
+      {"tops", std::move(tops)},
+      {"flats", byPlayer(tak::popcount(tak::flats(*r, 0)), tak::popcount(tak::flats(*r, 1)))},
+      {"flattened", flattened(q, *r, a)},
+      {"outcome", outcome(*r, komi)},
+    });
+  }
+  return {
+    {"pieces", piecesJson(p, i)},
+    {"player", PLAYERS[owner]},
+    {"toMove", tak::GameRules::next_player(p) == owner},
+    {"spreads", std::move(spreads)},
+  };
+}
+
+// An attacker's node of a proof tree: its move, whether it makes the road, and every defence after it (null where the
+// tree that was asked for ends, or after the road).
+json proofJson(const tak::tinue::ProofNode& a, bool attack) {
+  json out = {{"move", tak::GameRules::action_text(a.action)}, {"road", a.road}};
+  const char* below = attack ? "defences" : "answer";
+  if(a.road || a.cut)
+    out[below] = nullptr;
+  else if(attack) {
+    json ds = json::array();
+    for(const auto& d : a.children)
+      ds.push_back(proofJson(d, false));
+    out[below] = std::move(ds);
+  } else
+    out[below] = a.children.empty() ? json(nullptr) : proofJson(a.children[0], true);
+  return out;
+}
+
+// "tinue": whether the attacker (the player to move, or the request's) forces a road against every defence within the
+// plies, by the solver of game/tak/tinue.h. "proven" with the fewest plies and the proof tree, "none" when the search
+// ended with no proof, "not proven" at the node limit.
+json tinueJson(const Pos& p, const FactsRequest& r) {
+  const int attacker = r.attacker >= 0 ? r.attacker : tak::GameRules::next_player(p);
+  std::unique_ptr<tak::tinue::Solver> s(new tak::tinue::Solver());
+  s->settings = r.solver;
+  const tak::tinue::Status status = s->solve(p, attacker);
+  static const char* STATUS[3] = {"proven", "none", "not proven"};
+  json out = {
+    {"attacker", PLAYERS[attacker]},
+    {"status", STATUS[status]},
+    {"plies", status == tak::tinue::PROVEN ? json(s->plies) : json(nullptr)},
+    {"nodes", s->created},
+    {"settings",
+     {{"plies", r.solver.plies}, {"quietPlies", r.solver.quietPlies}, {"nodes", r.solver.nodes}, {"tree", r.tree}}},
+    {"tree", nullptr},
+  };
+  if(status == tak::tinue::PROVEN && r.tree > 0) {
+    const tak::tinue::ProofNode root = s->proof(r.tree);
+    if(tak::GameRules::next_player(p) == attacker)
+      out["tree"] = proofJson(root.children[0], true);
+    else {
+      json ds = json::array();
+      for(const auto& d : root.children)
+        ds.push_back(proofJson(d, false));
+      out["tree"] = {{"defences", std::move(ds)}};
+    }
+  }
+  return out;
+}
+
+// The facts that the request asks for, of the position p. `before` and `action`, in describe_game, are the position
+// before and the move to p (null and -1 for its first position).
+json factsJson(const Pos& p, double komi, const FactsRequest& r, const Pos* before, int action) {
+  json out = json::object();
+  if(r.tak)
+    out["tak"] = takJson(p, before, action);
+  if(r.roads)
+    out["roads"] = roadsJson(p);
+  if(r.tinue)
+    out["tinue"] = tinueJson(p, r);
+  if(!r.stacks.empty()) {
+    json stacks = json::object();
+    for(const string& s : r.stacks)
+      stacks[s] = stackJson(p, squareIndex(s, p.size), komi);
+    out["stacks"] = std::move(stacks);
+  }
+  return out;
+}
+
 json describe(const json& q) {
   std::unique_ptr<Game> g(new Game());
   Fail f;
   if(!buildPosition(q, *g, f))
+    return errorReply(q["id"], f);
+  FactsRequest facts;
+  if(!readFacts(q, g->board.pos.size, facts, f))
     return errorReply(q["id"], f);
   const Pos& p = g->board.pos;
   json reply = boardFields(p, g->komi);
   reply["id"] = q["id"];
   reply["check"] = positionCheck(*g);
   reply["legal"] = legalMoves(p);
+  if(facts.any)
+    reply["facts"] = factsJson(p, g->komi, facts, nullptr, -1);
   return reply;
 }
 
@@ -395,6 +712,11 @@ json describeGame(const json& q) {
   json positions = json::array();
   std::unique_ptr<Pos> before(new Pos());
   std::unique_ptr<Game> g(new Game());
+  // With "facts", each position in the reply and the one before it, with the move between them (-1 for the first), for
+  // the facts once the board's side is known to be valid.
+  const bool wantFacts = field(q, "facts") != nullptr;
+  vector<Pos> kept, previous;
+  vector<int> moves;
   int k = 0;
   const auto each = [&](const Pos& p, int action) {
     if(k >= from) {
@@ -402,6 +724,11 @@ json describeGame(const json& q) {
       r["move"] = action < 0 ? json(nullptr) : json(tak::GameRules::action_text(action));
       r["flattened"] = action < 0 ? json(nullptr) : json(flattened(*before, p, action));
       positions.push_back(std::move(r));
+      if(wantFacts) {
+        kept.push_back(p);
+        previous.push_back(*before);
+        moves.push_back(action);
+      }
     }
     *before = p;
     k++;
@@ -409,6 +736,12 @@ json describeGame(const json& q) {
   Fail f;
   if(!buildPosition(q, *g, f, each))
     return errorReply(q["id"], f);
+  FactsRequest facts;
+  if(!readFacts(q, g->board.pos.size, facts, f))
+    return errorReply(q["id"], f);
+  if(facts.any)
+    for(size_t i = 0; i < kept.size(); i++)
+      positions[i]["facts"] = factsJson(kept[i], g->komi, facts, &previous[i], moves[i]);
   return {{"id", q["id"]}, {"positions", std::move(positions)}};
 }
 
