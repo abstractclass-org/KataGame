@@ -52,8 +52,6 @@
 // Results are reproducible, as Enclosure's: each evaluation's symmetry comes from its cache key, and the search's
 // random numbers from the query's "seed" and the position.
 //
-// The exact facts of the review (tak, tinue, roads and stacks: abscls-shfz.34) go into boardFields, which describe and
-// each position of describe_game give.
 #include "../command/takprotocol.h"
 
 #include "../core/global.h"
@@ -401,7 +399,8 @@ const int TINUE_PLIES = 13;
 const int TINUE_QUIET_PLIES = 0;
 const uint64_t TINUE_NODES = 100000;
 const int TINUE_MOST_PLIES = 25;
-const uint64_t TINUE_MOST_NODES = 5000000;
+const uint64_t TINUE_MOST_NODES = TINUE_NODES;
+const uint64_t TINUE_TREE_NODES = 10000;  // the move nodes of the reply, across every position of one request
 
 // A square's index from its name in PTN ("c3") on a board of the side n, or -1.
 int squareIndex(const string& name, int n) {
@@ -509,9 +508,10 @@ json squaresJson(uint64_t m) {
 }
 
 json movesJson(const vector<int>& actions) {
-  json out = json::array();
+  vector<string> out;
   for(int a : actions)
     out.push_back(tak::GameRules::action_text(a));
+  std::sort(out.begin(), out.end());
   return out;
 }
 
@@ -630,11 +630,13 @@ json proofJson(const tak::tinue::ProofNode& a, bool attack) {
 // "tinue": whether the attacker (the player to move, or the request's) forces a road against every defence within the
 // plies, by the solver of game/tak/tinue.h. "proven" with the fewest plies and the proof tree, "none" when the search
 // ended with no proof, "not proven" at the node limit.
-json tinueJson(const Pos& p, const FactsRequest& r) {
+json tinueJson(const Pos& p, const FactsRequest& r, uint64_t& nodesLeft, uint64_t& treeLeft, Fail& f) {
   const int attacker = r.attacker >= 0 ? r.attacker : tak::GameRules::next_player(p);
   std::unique_ptr<tak::tinue::Solver> s(new tak::tinue::Solver());
   s->settings = r.solver;
-  const tak::tinue::Status status = s->solve(p, attacker);
+  s->settings.nodes = nodesLeft;
+  const tak::tinue::Status status = nodesLeft == 0 ? tak::tinue::NOT_PROVEN : s->solve(p, attacker);
+  nodesLeft -= s->created;
   static const char* STATUS[3] = {"proven", "none", "not proven"};
   json out = {
     {"attacker", PLAYERS[attacker]},
@@ -646,7 +648,11 @@ json tinueJson(const Pos& p, const FactsRequest& r) {
     {"tree", nullptr},
   };
   if(status == tak::tinue::PROVEN && r.tree > 0) {
-    const tak::tinue::ProofNode root = s->proof(r.tree);
+    tak::tinue::ProofNode root;
+    if(!s->proof(r.tree, root, treeLeft)) {
+      f = {"facts", "tinue proof trees exceed 10000 move nodes: reduce tree or request fewer positions"};
+      return nullptr;
+    }
     if(tak::GameRules::next_player(p) == attacker)
       out["tree"] = proofJson(root.children[0], true);
     else {
@@ -661,18 +667,23 @@ json tinueJson(const Pos& p, const FactsRequest& r) {
 
 // The facts that the request asks for, of the position p. `before` and `action`, in describe_game, are the position
 // before and the move to p (null and -1 for its first position).
-json factsJson(const Pos& p, double komi, const FactsRequest& r, const Pos* before, int action) {
+json factsJson(const Pos& p, double komi, const FactsRequest& r, const Pos* before, int action,
+               uint64_t& nodesLeft, uint64_t& treeLeft, Fail& f) {
   json out = json::object();
   if(r.tak)
     out["tak"] = takJson(p, before, action);
   if(r.roads)
     out["roads"] = roadsJson(p);
-  if(r.tinue)
-    out["tinue"] = tinueJson(p, r);
+  if(r.tinue) {
+    out["tinue"] = tinueJson(p, r, nodesLeft, treeLeft, f);
+    if(!f.why.empty())
+      return nullptr;
+  }
   if(!r.stacks.empty()) {
     json stacks = json::object();
     for(const string& s : r.stacks)
-      stacks[s] = stackJson(p, squareIndex(s, p.size), komi);
+      if(!stacks.contains(s))
+        stacks[s] = stackJson(p, squareIndex(s, p.size), komi);
     out["stacks"] = std::move(stacks);
   }
   return out;
@@ -691,8 +702,12 @@ json describe(const json& q) {
   reply["id"] = q["id"];
   reply["check"] = positionCheck(*g);
   reply["legal"] = legalMoves(p);
-  if(facts.any)
-    reply["facts"] = factsJson(p, g->komi, facts, nullptr, -1);
+  if(facts.any) {
+    uint64_t nodesLeft = facts.solver.nodes, treeLeft = TINUE_TREE_NODES;
+    reply["facts"] = factsJson(p, g->komi, facts, nullptr, -1, nodesLeft, treeLeft, f);
+    if(!f.why.empty())
+      return errorReply(q["id"], f);
+  }
   return reply;
 }
 
@@ -739,9 +754,14 @@ json describeGame(const json& q) {
   FactsRequest facts;
   if(!readFacts(q, g->board.pos.size, facts, f))
     return errorReply(q["id"], f);
-  if(facts.any)
-    for(size_t i = 0; i < kept.size(); i++)
-      positions[i]["facts"] = factsJson(kept[i], g->komi, facts, &previous[i], moves[i]);
+  if(facts.any) {
+    uint64_t nodesLeft = facts.solver.nodes, treeLeft = TINUE_TREE_NODES;
+    for(size_t i = 0; i < kept.size(); i++) {
+      positions[i]["facts"] = factsJson(kept[i], g->komi, facts, &previous[i], moves[i], nodesLeft, treeLeft, f);
+      if(!f.why.empty())
+        return errorReply(q["id"], f);
+    }
+  }
   return {{"id", q["id"]}, {"positions", std::move(positions)}};
 }
 

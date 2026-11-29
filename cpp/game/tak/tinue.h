@@ -18,10 +18,11 @@
 // tinue search does. A road in one is always found.
 //
 // A defender's move that leaves the attacker no road in one is the only kind that needs a search below it: every other
-// defence loses at once. So the tree holds only those, and the proof tree is rebuilt from the rules when it is read.
+// defence loses at once. Such a defence has a leaf in the search tree. Reading the proof finds its road move again.
 
 #include <algorithm>
 #include <cstdint>
+#include <stdexcept>
 #include <vector>
 
 #include "gamerules.h"
@@ -63,7 +64,8 @@ namespace detail {
 // in the player's road pieces and these squares.
 inline uint64_t spread_line(const Position& p, int i, int direction) {
   bool wallAfter;
-  const int run = open_run(p, i, direction, wallAfter) + (wallAfter ? 1 : 0);
+  const int open = open_run(p, i, direction, wallAfter);
+  const int run = open + (wallAfter ? 1 : 0);
   uint64_t line = bit(i);
   int x = i % MAX_LEN, y = i / MAX_LEN;
   for(int s = 0; s < run; s++) {
@@ -160,7 +162,7 @@ struct ProofNode {
 struct Settings {
   int plies = 9;         // the most plies to the road, the attacker's road move counted: odd when the attacker moves
   int quietPlies = 5;    // the attacker's quiet moves (no tak) are searched only with at most this many plies left
-  uint64_t nodes = 0;    // the most nodes that the search holds, summed over its bounds; 0: no limit
+  uint64_t nodes = 0;    // the most nodes that the search makes, summed over its bounds; 0: no limit
 };
 
 class Solver {
@@ -181,6 +183,8 @@ class Solver {
       return NONE;
     const bool attackerMoves = GameRules::next_player(p) == attacker;
     for(int bound = attackerMoves ? 1 : 2; bound <= settings.plies; bound += 2) {
+      if(settings.nodes > 0 && created >= settings.nodes)
+        return NOT_PROVEN;
       bound_ = bound;
       nodes_.assign(1, Node());
       created++;
@@ -198,11 +202,18 @@ class Solver {
   // The proof tree of the last proof, to `depth` plies from the root (at least 1).
   ProofNode proof(int depth) const {
     ProofNode root;
-    if(GameRules::next_player(root_) == attacker_)
-      root.children.push_back(attack(root_, 0, 1, depth));
-    else
-      root.children = defences(root_, 0, 1, depth);
+    uint64_t remaining = UINT64_MAX;
+    proof(depth, root, remaining);
     return root;
+  }
+
+  // The same with a budget of move nodes, shared across trees. False means the budget ran out: discard root.
+  // The browser runtime cannot catch exceptions, so a resource limit must use an explicit result.
+  bool proof(int depth, ProofNode& root, uint64_t& remaining) const {
+    root = ProofNode();
+    if(GameRules::next_player(root_) == attacker_)
+      return attack(root_, 0, 1, depth, root.children.emplace_back(), remaining);
+    return defences(root_, 0, 1, depth, root.children, remaining);
   }
 
  private:
@@ -219,6 +230,13 @@ class Solver {
   std::vector<Node> nodes_;
 
   static uint32_t add(uint32_t a, uint32_t b) { return std::min(INF, a + b); }
+
+  static bool count_proof(uint64_t& remaining) {
+    if(remaining == 0)
+      return false;
+    --remaining;
+    return true;
+  }
 
   // Sets a new node's numbers from its own position, at `depth` plies from the root. Returns false when the node is
   // refuted (dn 0). A road in one for the attacker proves an attacker's node at once.
@@ -359,13 +377,16 @@ class Solver {
 
   // An attacker's node of the proof (its move and the defences after it), read from the node `at` of position q at
   // `ply` plies from the root.
-  ProofNode attack(const Position& q, int at, int ply, int depth) const {
-    ProofNode a;
+  bool attack(const Position& q, int at, int ply, int depth, ProofNode& a, uint64_t& remaining) const {
+    if(!count_proof(remaining))
+      return false;
     const Node& n = nodes_[at];
     if(n.count == 0) {  // proved by a road in one: the first such move
       a.action = first_road(q);
+      if(a.action < 0)
+        throw std::logic_error("tinue proof has no road move");
       a.road = true;
-      return a;
+      return true;
     }
     int child = n.first;
     for(int c = n.first; c < n.first + n.count; c++)
@@ -376,23 +397,24 @@ class Solver {
     a.action = nodes_[child].action;
     if(ply >= depth) {
       a.cut = true;
-      return a;
+      return true;
     }
     Position r = q;
     GameRules::play(r, a.action);
-    a.children = defences(r, child, ply + 1, depth);
-    return a;
+    return defences(r, child, ply + 1, depth, a.children, remaining);
   }
 
   // Every defence from position q (the node `at`, defender to move) at `ply` plies from the root, each with the
   // attacker's answer: the node's children for those that the tree holds, and the defences that lose at once.
-  std::vector<ProofNode> defences(const Position& q, int at, int ply, int depth) const {
-    std::vector<ProofNode> out;
+  bool defences(const Position& q, int at, int ply, int depth, std::vector<ProofNode>& out,
+                uint64_t& remaining) const {
     std::vector<int> moves;
     GameRules::legal_actions(q, moves);
     const Node& n = nodes_[at];
     int c = n.first;
     for(int m : moves) {
+      if(!count_proof(remaining))
+        return false;
       ProofNode d;
       d.action = m;
       Position r = q;
@@ -405,12 +427,13 @@ class Solver {
         while(c < n.first + n.count && nodes_[c].action != m)
           c++;
         if(c >= n.first + n.count)
-          break;  // not a proof: never reached, as each defence that does not lose at once is a child
-        d.children.push_back(attack(r, c, ply + 1, depth));
+          throw std::logic_error("tinue proof is missing a legal defence");
+        if(!attack(r, c, ply + 1, depth, d.children.emplace_back(), remaining))
+          return false;
       }
       out.push_back(std::move(d));
     }
-    return out;
+    return true;
   }
 };
 

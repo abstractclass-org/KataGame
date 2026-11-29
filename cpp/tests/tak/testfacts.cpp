@@ -158,6 +158,12 @@ void by_hand() {
   expect(s.solve(p, 0) == tinue::PROVEN && s.plies == 3, "by hand: a tinue of 3 plies, got " + to_string(s.plies));
   const tinue::ProofNode tree = s.proof(3);
   expect(proves(p, tree, 0, 3), "by hand: the proof tree proves the road");
+  uint64_t treeLeft = 1;
+  tinue::ProofNode limitedTree;
+  expect(!s.proof(3, limitedTree, treeLeft) && treeLeft == 0, "by hand: an oversized proof tree is refused");
+  treeLeft = 10000;
+  expect(s.proof(3, limitedTree, treeLeft) && proves(p, limitedTree, 0, 3),
+         "by hand: a bounded proof tree includes every defence");
   expect(tree.children.size() == 1 && GameRules::action_text(tree.children[0].action) == "d1",
          "by hand: the first move d1");
   // After d1: White's road moves if Black passed, and Black's moves (none win).
@@ -182,6 +188,16 @@ void by_hand() {
   tinue::Solver l;
   l.settings.nodes = 1;
   expect(l.solve(p, 0) == tinue::NOT_PROVEN, "by hand: not proven at 1 node");
+  expect(l.created == 1, "by hand: iterative deepening stays within the node limit");
+
+  // The spread filter includes the wall that ends the open run, and no square past the edge.
+  Position wall = p;
+  const int c3 = tak::point(2, 2), d3 = tak::point(3, 2);
+  wall.walls |= tak::bit(d3);
+  expect(tinue::detail::spread_line(wall, c3, 2) == (tak::bit(c3) | tak::bit(d3)),
+         "by hand: the spread line includes the wall");
+  expect(tinue::detail::spread_line(p, tak::point(4, 1), 2) == tak::bit(tak::point(4, 1)),
+         "by hand: the spread line stops at the edge");
 
   // The road groups and their edges.
   const vector<facts::Group> white = facts::groups(p, 0);
