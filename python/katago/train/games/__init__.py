@@ -139,6 +139,12 @@ A module may also give these optional members (mask_targets and loss_coefficient
                         Only an evaluation reads it: the network's policy outside these moves is an error that the
                         search hides (the engine repository's abscls-ra93.2). None for rows that do not hold the planes
                         it reads. Default: none (legal_moves below gives None).
+  METRICS_BY_SIZE       the sides of the game's square boards whose losses the trainer's records also give apart, for
+                        a game that trains several sizes in one network (metrics_pytorch: SIZE_METRICS). For each side
+                        N, each loss of SIZE_METRICS summed over the rows of that size as KEY_NxN, and the rows of that
+                        size as rows_NxN, in metrics_train.json and metrics_val.json. A row's size is the area of its
+                        on-board plane (N * N points). Tak: (5, 6). Default: (), and the records hold no such key
+                        (metrics_by_size).
 """
 
 import importlib
@@ -250,6 +256,11 @@ def ending_classes(game):
 def legal_moves_in_rows(game):
     """Whether the game's rows hold the legal moves of their positions (False: a game without the member)."""
     return getattr(game, "LEGAL_MOVES_IN_ROWS", False)
+
+
+def metrics_by_size(game):
+    """The sides of the game's boards whose losses the trainer's records give apart (() for a game without them)."""
+    return tuple(getattr(game, "METRICS_BY_SIZE", ()))
 
 
 def packed_policy_len(policy_len):

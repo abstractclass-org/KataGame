@@ -42,6 +42,9 @@ DRAWS_AS_NO_RESULT = True
 # The mover's road, the opponent's road, the mover's flat win, the opponent's flat win, a flat tie, the 50-ply rule.
 ENDING_CLASSES = 6
 LEGAL_MOVES_IN_ROWS = True
+# The product's two sizes in one network: the records give each one's losses apart too (the engine repository's Tak
+# design 04).
+METRICS_BY_SIZE = (5, 6)
 
 # The input planes that the augmentation and the income mask read. A plane's index in a batch is 1 + its index here:
 # KataGo's on-board plane comes first.

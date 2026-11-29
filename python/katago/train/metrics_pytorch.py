@@ -32,6 +32,16 @@ MASKED_POLICY_LOGIT = -5000.0
 # of versions 12 and later. The two after them, of versions 16 and later, are the Q values.
 SOFTMAX_POLICY_OUTPUTS = 6
 
+# KataGame fork (abscls-shfz.45): the results that a game with METRICS_BY_SIZE (katago/train/games) also gives for each
+# board size, as KEY_NxN_sum: the losses of the engine repository's dashboard cards (core/dashboard.html), the ending's
+# accuracy, and the weights of the rows that carry each card's target (fpw for fploss, endw for endloss and endacc1).
+SIZE_METRICS = (
+    "p0loss", "vloss", "oloss", "sbpdfloss", "leadloss", "tdvloss1", "tdvloss2", "tdvloss3", "tdsloss",
+    "fploss", "fpw", "skloss", "skw", "sloss", "sw", "iloss", "iw",
+    "rgloss", "rkloss", "rgrows", "swloss", "swkloss", "swrows",
+    "intaloss", "intarows", "intbloss", "intbrows", "endloss", "endacc1", "endw",
+)
+
 def normalized_policy_target(target):
     """KataGame fork (abscls-3tbn): the policy targets [N, moves] divided by their sums, and 1.0 for each row with a
     target, 0.0 for each row whose target sums to 0. Such a row stays all 0, not NaN, and its weight must be 0:
@@ -72,6 +82,9 @@ class Metrics:
         # for a game without it, and whether the rows hold their legal moves (katago/train/games: LEGAL_MOVES_IN_ROWS).
         self.policy_mask = getattr(game, "policy_mask", None)
         self.legal_moves_in_rows = games.legal_moves_in_rows(game)
+        # KataGame fork (abscls-shfz.45): the sides of the boards whose losses the records also give apart
+        # (katago/train/games: METRICS_BY_SIZE), () for a game without them.
+        self.metrics_by_size = games.metrics_by_size(game)
         self.value_len = 3
         self.num_td_values = 3
         self.num_futurepos_values = 2
@@ -692,6 +705,21 @@ class Metrics:
                         results["I"+key] = value
                 results["loss_sum"] = results["loss_sum"] + intermediate_loss_scale * iresults["loss_sum"]
 
+        if self.metrics_by_size:
+            results.update(self.metrics_by_size_batchwise(
+                raw_model,
+                model_output_postprocessed_byheads[0],
+                batch,
+                is_training=is_training,
+                soft_policy_weight_scale=soft_policy_weight_scale,
+                disable_optimistic_policy=disable_optimistic_policy,
+                meta_kata_only_soft_policy=meta_kata_only_soft_policy,
+                value_loss_scale=value_loss_scale,
+                td_value_loss_scales=td_value_loss_scales,
+                seki_loss_scale=seki_loss_scale,
+                variance_time_loss_scale=variance_time_loss_scale,
+            ))
+
         # Only the aggregate loss participates in backward. Keeping every
         # logging component attached makes autograd treat dozens of metrics
         # as differentiable outputs and retain their graphs until logging.
@@ -699,6 +727,39 @@ class Metrics:
             if key != "loss_sum" and isinstance(value, torch.Tensor):
                 results[key] = value.detach()
         return results
+
+    def metrics_by_size_batchwise(self, raw_model, model_output_postprocessed, batch, **loss_args):
+        """KataGame fork (abscls-shfz.45): for each side N of the game's METRICS_BY_SIZE, the main heads' results of
+        SIZE_METRICS over the rows of that size as KEY_NxN_sum, and the count of those rows as rows_NxN_sum. A row's
+        size is the area of its on-board plane (input plane 0). The results are those of the batch with each row's
+        weight C25 kept on the rows of the size and 0 on the others. So each is its pooled result's sum over the rows of
+        the size, and the sizes' sums add up to the pooled sum, but for the regret ranking losses (rkloss, swkloss):
+        each ranks its rows in groups, so a size's ranks the size's rows among themselves. No gradient: loss_sum does
+        not read them. The trainer logs each _sum divided by all the batch's rows, as the pooled losses, so KEY_NxN
+        divided by rows_NxN is the size's loss per row, and by the size's weight key (fpw_NxN, ...) per row that carries
+        the target."""
+        on_board = torch.sum(batch["binaryInputNCHW"][:, 0], dim=(1, 2))
+        global_targets = batch["globalTargetsNC"]
+        out = {}
+        with torch.no_grad():
+            for side in self.metrics_by_size:
+                rows = (on_board == side * side).to(global_targets.dtype)
+                sized_targets = global_targets.clone()
+                sized_targets[:, 25] = global_targets[:, 25] * rows
+                sized = self.metrics_dict_batchwise_single_heads_output(
+                    raw_model,
+                    model_output_postprocessed,
+                    {**batch, "globalTargetsNC": sized_targets},
+                    is_intermediate=False,
+                    include_model_norms=False,
+                    **loss_args,
+                )
+                suffix = f"_{side}x{side}_sum"
+                out["rows" + suffix] = torch.sum(rows)
+                for key in SIZE_METRICS:
+                    if key + "_sum" in sized:
+                        out[key + suffix] = sized[key + "_sum"]
+        return out
 
     def metrics_dict_batchwise_single_heads_output(
         self,
