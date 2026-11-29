@@ -170,7 +170,7 @@ struct Game {
   BoardHistory hist;
   double komi = 0;
   vector<check::Reason> reasons;
-  int played = 0;  // the request's moves played, each "pass" too: the analysis's "turnNumber"
+  int played = 0;  // the request's moves, each "pass" too: the analysis's "turnNumber"
   Player pla() const { return board.nextPla(); }  // the player to move, as the history takes it
 };
 
@@ -274,13 +274,20 @@ bool readKomi(const json& q, int size, double& komi, Fail& f) {
 // Plays one legal action in g, through the front.
 void playAction(Game& g, int action) {
   g.hist.makeBoardMoveAssumeLegal(g.board, Board::moveLocOfAction(action), g.pla(), nullptr);
-  g.played++;
+}
+
+// Starts g's front at p: its history starts there, and the game's turn number counts from p's ply, so the move
+// temperature's early phase is the game's.
+void startFront(Game& g, const Pos& p, const Rules& rules) {
+  g.board.setPosition(p);
+  g.hist.clear(g.board, g.pla(), rules, 0);
+  g.hist.setInitialTurnNumber(p.ply);
 }
 
 // The move "pass": the name of the position with the other player to move, as the sites' shared code names a pass
-// (games/tak/docs/design/12-browser-module.md, "Decision: the other player to move"). The rules part names its action
-// that is never legal so too (tak::GameRules::action_text).
-const char* PASS = "pass";
+// (games/tak/docs/design/12-browser-module.md, "Decision: the other player to move"). It is the rules part's name of
+// its action that is never legal.
+const string PASS = tak::GameRules::action_text(tak::GameRules::PASS_ACTION);
 
 // Why p has no position with the other player to move, or "" when it has one. The opening's two plies each place a
 // flat of the opponent's colour, so a pass there gives a position that no game reaches, and a game that is over has no
@@ -297,7 +304,7 @@ string passRefusal(const Pos& p) {
 // the board, the reserves and the draw clock stay, and the ply goes up by one, so the other player moves and the move
 // number follows. The squares of the last moves (the network's history planes) take a move that touched no square, as
 // a move shifts them, so that each plane keeps its player. The front's history starts again from this position, at its
-// ply: the analysis gives the network no move before its root (ignorePreRootHistory).
+// ply.
 void passTurn(Game& g) {
   std::unique_ptr<Pos> q(new Pos(tak::tinue::passed(g.board.pos)));
   for(int h = tak::HISTORY - 1; h > 0; h--) {
@@ -306,10 +313,7 @@ void passTurn(Game& g) {
   }
   q->historyLeft[0] = q->historyLanded[0] = 0;
   const Rules rules = g.hist.rules;
-  g.board.setPosition(*q);
-  g.hist.clear(g.board, g.pla(), rules, 0);
-  g.hist.setInitialTurnNumber(q->ply);
-  g.played++;
+  startFront(g, *q, rules);
 }
 
 // The query's position: its start, then "moves", into g. "each", if given, gets the position before the moves (with
@@ -320,12 +324,9 @@ bool buildPosition(const json& q, Game& g, Fail& f, const std::function<void(con
   std::unique_ptr<Pos> start(new Pos());
   if(!readStart(q, g, *start, f) || !readKomi(q, start->size, g.komi, f))
     return false;
-  g.board.setPosition(*start);
   Rules rules = Rules::getTrompTaylorish();
   rules.komi = float(g.komi);
-  g.hist.clear(g.board, g.pla(), rules, 0);
-  // The game's turn number counts from the start, so the move temperature's early phase is the game's.
-  g.hist.setInitialTurnNumber(start->ply);
+  startFront(g, *start, rules);
   if(each)
     each(g.board.pos, -1);
   if(const json* moves = field(q, "moves")) {
@@ -356,6 +357,7 @@ bool buildPosition(const json& q, Game& g, Fail& f, const std::function<void(con
       if(each)
         each(g.board.pos, action);
     }
+    g.played = int(moves->size());
   }
   return true;
 }
