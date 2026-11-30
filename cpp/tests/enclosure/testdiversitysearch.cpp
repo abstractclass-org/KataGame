@@ -244,18 +244,20 @@ static vector<pair<Loc, int>> chainMoves(const vector<Position>& line) {
   return allowed;
 }
 
-//Whether a search that may play the moves of allowed has, from depth 1 on along line, line[j + 1]'s action as its only
-//legal move at each depth j, and none at line's end: so that its nodes from depth 1 on form a chain. A game's actions
-//can name other moves at other positions (Blueprints' actions are in the mover's view), so an action of an earlier
-//depth can be legal again.
-static bool chainBelow(const vector<Position>& line, const vector<pair<Loc, int>>& allowed) {
+//Whether a search that may play mine (the root's player) and theirs (the opponent) has, from depth 1 on along line,
+//line[j + 1]'s action as its only legal move at each depth j, and none at line's end: so that its nodes from depth 1 on
+//form a chain. A game's actions can name other moves at other positions (Blueprints' actions are in the mover's view),
+//so an action of an earlier depth can be legal again.
+static bool chainBelow(
+  const vector<Position>& line, const vector<pair<Loc, int>>& mine, const vector<pair<Loc, int>>& theirs
+) {
   for(size_t j = 1; j < line.size(); j++) {
     const bool end = j + 1 == line.size();
     if(line[j].hist.isGameFinished)
       return end;
     int legal = 0;
     bool next = false;
-    for(const pair<Loc, int>& a: allowed)
+    for(const pair<Loc, int>& a: line[j].pla() == line[0].pla() ? mine : theirs)
       if(a.second <= (int)j && line[j].legal(a.first)) {
         legal++;
         next = next || (!end && a.first == line[j + 1].lastLoc());
@@ -264,6 +266,10 @@ static bool chainBelow(const vector<Position>& line, const vector<pair<Loc, int>
       return false;
   }
   return true;
+}
+
+static bool chainBelow(const vector<Position>& line, const vector<pair<Loc, int>>& allowed) {
+  return chainBelow(line, allowed, allowed);
 }
 
 //untilOther, when given, is the avoided moves of the root's opponent, and until those of the root's player.
@@ -554,29 +560,6 @@ static void lineMoves(
   theirs.assign(t.begin(), t.end());
 }
 
-//Whether a search from line[0] that may play only mine (the root's player) and theirs (lineMoves) has, at each depth j
-//from 1 on, line[j + 1]'s action as its only legal move, and none at the line's end, where the game goes on: so that
-//its nodes from depth 1 on form a chain that ends in a leaf.
-static bool onlyLine(
-  const vector<Position>& line, const vector<pair<Loc, int>>& mine, const vector<pair<Loc, int>>& theirs
-) {
-  for(size_t j = 1; j < line.size(); j++) {
-    const bool end = j + 1 == line.size();
-    if(line[j].hist.isGameFinished)
-      return false;
-    int legal = 0;
-    bool next = false;
-    for(const pair<Loc, int>& a: line[j].pla() == line[0].pla() ? mine : theirs)
-      if(a.second <= (int)j && line[j].legal(a.first)) {
-        legal++;
-        next = next || (!end && a.first == line[j + 1].lastLoc());
-      }
-    if(legal != (end ? 0 : 1) || (!end && !next))
-      return false;
-  }
-  return true;
-}
-
 //A transposition of a game whose turns have one action: a position R of the game where P's two moves m1 and m2 around
 //the opponent's reply x, in the orders m1 x m2 and m2 x m1, reach one board, and the same actions after them reach one
 //node of the search's graph through other nodes. The graph key holds the history planes (input_hash), so the orders
@@ -615,9 +598,11 @@ static bool commutingMovesAroundAReply(
       bool meetLast = graphKey(one[LAST]) == graphKey(two[LAST]);  //at the lines' end only
       for(int j = 1; j < LAST && meetLast; j++)
         meetLast = graphKey(one[j]) != graphKey(two[j]);
+      if(!meetLast || one[LAST].hist.isGameFinished || two[LAST].hist.isGameFinished)
+        continue;
       vector<pair<Loc, int>> mine, theirs;
       lineMoves({&one, &two}, mine, theirs);
-      if(!meetLast ||!onlyLine(one, mine, theirs) || !onlyLine(two, mine, theirs))
+      if(!chainBelow(one, mine, theirs) || !chainBelow(two, mine, theirs))
         continue;
       bool all = true;
       for(int j = 0; j < LAST && all; j++)
