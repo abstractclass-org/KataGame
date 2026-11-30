@@ -55,6 +55,10 @@ A module may also give these optional members (mask_targets and loss_coefficient
                         the points where the loss of C5-6 reads the target (N, 2, y, x), from the batch's input planes
                         at its symmetry: the loss averages each channel over its points, then over the channels that
                         have points. Default: none, and the loss averages over the board's points and both channels.
+  policy_channels(board)
+                        the policy channels of a network of that board, for a game whose POLICY_CHANNELS depends on its
+                        board. A checkpoint of another board then names its board when it does not load
+                        (load_model.load_weights). Default: none, and the error gives the channels alone.
   NUM_EXTENDED_SPATIAL_INPUTS, NUM_EXTENDED_GLOBAL_INPUTS
                         the game's extended inputs (C++ GameInterface), which the inputs version 10 adds: its extended
                         planes after its planes, and its extended global inputs after the inputs version 9's (KataGo's 2

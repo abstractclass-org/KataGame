@@ -26,7 +26,14 @@ NAME = "tak"
 MAX_BOARD_LEN = 6        # the first network's board. A build of katago takes it from this line
 PLACEMENTS, DIRECTIONS = 3, 4        # the channels of a flat, a wall and a capstone, then 4 of each drop pattern
 NUM_PATTERNS = 2 ** MAX_BOARD_LEN - 1  # the drop patterns of a pickup of 1 to MAX_BOARD_LEN pieces
-POLICY_CHANNELS = PLACEMENTS + DIRECTIONS * NUM_PATTERNS
+
+
+def policy_channels(board):
+    """The policy channels of a network of that board: a pickup carries at most the board's side."""
+    return PLACEMENTS + DIRECTIONS * (2 ** board - 1)
+
+
+POLICY_CHANNELS = policy_channels(MAX_BOARD_LEN)
 NUM_SPATIAL_INPUTS = 58  # 59 with the on-board plane
 NUM_GLOBAL_INPUTS = 14
 HISTORY_PLANE = 48       # each of the last 5 moves, newest first: the square that a spread left, the squares landed

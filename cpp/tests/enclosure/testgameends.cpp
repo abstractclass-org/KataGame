@@ -12,8 +12,9 @@
 //
 // 1. The history (BoardHistory) at the end of random games, at several komis: the winner, the final score, isScored,
 //    isNoResult, the kind of ending and the SGF record's result and kind of ending (EN, Tak's alone), also after a
-//    second call of endAndScoreGameNow and in a
-//    history that starts at the end. And the same game stopped at each position before its end, as at the move cap:
+//    second call of endAndScoreGameNow and in a history that starts at the end. In Tak, the 50-ply clock of the
+//    position's text after each move against the test's own count from the moves (tpsboard.h's resetsClock), so that
+//    a flattening must reset it. And the same game stopped at each position before its end, as at the move cap:
 //    KataGo's rule, no kind, and never a no result.
 // 2. The evaluator: the no-result output is kept for a game with draws as a class. In every other game it is 0 under
 //    the default rules (positional ko) and kept under a simple ko, as KataGo does. The three outputs sum to 1.
@@ -260,13 +261,15 @@ struct Ends {
 static void checkHistory(int games, Ends& ends) {
   Rand rand("testgameends history");
   const double komis[] = {0.0, 0.5, -0.5, 2.0, -2.0, 7.5, -7.5};
-  int stopped = 0;
+  int stopped = 0, flattenings = 0;
   for(int g = 0; g < games; g++) {
     Rules rules;
     rules.komi = (float)komis[g % 7];
     Board board = startBoard(g);
     BoardHistory hist(board, P_BLACK, rules, 0);
     const string game = "game " + to_string(g) + " at komi " + to_string(rules.komi);
+    //Tak's 50-ply clock, from the moves: the position's text must give the same.
+    int clock = 0;
     while(!hist.isGameFinished) {
       check(hist.rulesEnd.kind == -1, game + ": a kind before the end");
       if(TAK) {
@@ -284,7 +287,15 @@ static void checkHistory(int games, Ends& ends) {
         stopped++;
       }
       const Loc loc = randomMove(board, rand, g % 2 == 1);
+      const string before = TAK ? GameRules::position_text(board.pos) : string();
       hist.makeBoardMoveAssumeLegal(board, loc, board.nextPla(), NULL);
+      if(TAK) {
+        const Tps::Board last(before), after = tpsOf(board);
+        clock = Tps::resetsClock(last, after) ? 0 : clock + 1;
+        flattenings += Tps::flattens(last, after);
+        check(after.clock == clock, game + ": the clock is " + to_string(after.clock) + " after " + before + ", not " +
+              to_string(clock));
+      }
     }
     const Expected e = endOf(board, rules.komi);
     ends.add(e);
@@ -298,6 +309,10 @@ static void checkHistory(int games, Ends& ends) {
     check(!again.isGameFinished && !again.isNoResult && again.rulesEnd.kind == -1, game + ": clear keeps the end");
   }
   printf("the history: %d games, stopped at %d positions before their ends\n", games, stopped);
+  if(TAK) {
+    printf("the history: %d flattenings, each with the 50-ply clock from the moves\n", flattenings);
+    check(flattenings > 0, "no flattening in the history's games: the clock's check has no reset by one");
+  }
 }
 
 //The records of ends that the score did not decide, each with a margin: no score, whatever score the caller gives

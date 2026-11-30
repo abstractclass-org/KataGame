@@ -59,6 +59,41 @@ def load_checkpoint(checkpoint_file, map_location="cpu"):
         raise
 
 
+def load_weights(model, model_state_dict):
+    """model.load_state_dict(model_state_dict). KataGame fork (abscls-shfz.36): when a tensor's shape differs, the error
+    names the model's board and the checkpoint's, not only PyTorch's shapes, which stay as its cause."""
+    try:
+        model.load_state_dict(model_state_dict)
+    except RuntimeError as e:
+        if "size mismatch" not in str(e):
+            raise
+        raise RuntimeError(board_mismatch(model, model_state_dict)) from e
+
+
+def board_mismatch(model, model_state_dict):
+    """Why a checkpoint's shapes differ from the model's: the boards, which the policy's channels per point give when
+    the game's module has policy_channels(board) (katago/train/games)."""
+    from ..train import modelconfigs
+
+    game = modelconfigs.get_game(model.config)
+    ours = (f"the network of {game.NAME}'s board {model.pos_len} (MAX_BOARD_LEN of katago/train/games/{game.NAME}.py), "
+            f"with {game.POLICY_CHANNELS} policy channels")
+    shapes = f"The checkpoint's tensors have other shapes than {ours}"
+    weight = model_state_dict.get("policy_head.conv2p.weight")
+    if weight is None:
+        return f"{shapes}, and it has no policy head (PyTorch's error above)"
+    channels = weight.shape[0] // model.policy_head.num_policy_outputs
+    if channels == game.POLICY_CHANNELS:
+        return f"{shapes}, but the same policy (PyTorch's error above)"
+    of_board = getattr(game, "policy_channels", None)
+    boards = [b for b in range(1, 65) if of_board(b) == channels] if of_board else []
+    if boards:
+        return f"The checkpoint is a network of {game.NAME}'s board {boards[0]}, with {channels} policy channels, " \
+               f"not {ours}"
+    return (f"The checkpoint's policy has {channels} channels per point: it is not {ours}, but of another board or "
+            "another version of the game's module")
+
+
 def load_model(checkpoint_file, use_swa, device, pos_len=None, verbose=False):
     from ..train import modelconfigs
     from ..train.model_pytorch import Model
@@ -82,7 +117,7 @@ def load_model(checkpoint_file, use_swa, device, pos_len=None, verbose=False):
 
     # Strip off any "module." from when the model was saved with DDP or other things
     model_state_dict = load_model_state_dict(state_dict)
-    model.load_state_dict(model_state_dict)
+    load_weights(model, model_state_dict)
 
     model.to(device)
 

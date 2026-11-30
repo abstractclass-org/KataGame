@@ -3,7 +3,8 @@
 
 //A position of Tak for the tests, read from its one-line text (TPS, then the plies since the last placement or
 //flattening) with none of the game's code: the stacks, the roads, the end of the game, the legal moves as policy
-//indices and the squares that a move in PTN drops on. testgameends and testlegalrows compare Tak's build with it.
+//indices, the squares that a move in PTN drops on and the moves that reset the 50-ply clock. testgameends and
+//testlegalrows compare Tak's build with it.
 
 #include <cstdlib>
 #include <set>
@@ -204,6 +205,22 @@ struct Board {
     return legal;
   }
 };
+
+//Whether the move from before to after flattens a wall: a wall on top before, the capstone on that square after.
+inline bool flattens(const Board& before, const Board& after) {
+  for(int i = 0; i < before.n * before.n; i++)
+    if(before.owner(i) >= 0 && before.stacks[i].kind == 'S' && after.stacks[i].kind == 'C')
+      return true;
+  return false;
+}
+
+//Whether the move from before to after resets the 50-ply clock: a placement (more pieces on the board) or a flattening.
+inline bool resetsClock(const Board& before, const Board& after) {
+  int pieces = 0;
+  for(int i = 0; i < before.n * before.n; i++)
+    pieces += (int)after.stacks[i].pieces.size() - (int)before.stacks[i].pieces.size();
+  return pieces > 0 || flattens(before, after);
+}
 
 }  // namespace Tps
 

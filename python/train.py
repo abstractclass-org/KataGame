@@ -1065,7 +1065,7 @@ def _main_impl(rank: int, world_size: int, args, multi_gpu_device_ids, readpipes
 
             # Strip off any "module." from when the model was saved with DDP or other things
             model_state_dict = load_model.load_model_state_dict(state_dict)
-            raw_model.load_state_dict(model_state_dict)
+            load_model.load_weights(raw_model, model_state_dict)  # KataGame fork: a checkpoint of another board named
 
             raw_model.to(device)
             if attn_logit_penalty_cap is not None:
