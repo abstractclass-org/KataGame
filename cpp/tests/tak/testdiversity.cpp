@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <type_traits>
 
 #include "../../game/tak/diversity.h"
 
@@ -33,6 +34,8 @@ struct StubEncoding {
 static_assert(GameInterface::encoding::HasDiversity<StubEncoding>::value, "the interface finds Tak's Diversity");
 static_assert(GameInterface::diversityStatistics<StubEncoding>() == 24, "24 statistics");
 static_assert(GameInterface::diversityMoves<StubEncoding>() == 28, "28 moves");
+static_assert(std::is_same<tak::Diversity::Normalizer, GameInterface::RunningDiversityNormalizer<tak::Diversity>>::value,
+              "Tak's normalizer is the front's");
 
 int failures = 0;
 

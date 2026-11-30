@@ -29,21 +29,24 @@
 //   and the width the least extent of the centres across any direction (the minimum width of their convex hull), + 1,
 //   each rounded to 4 decimals as the reference rounds them. An empty blueprint gives 0 for all five.
 //
-// The normalization (DiversityNormalizer): z = (x - mean) / max(sd, SIGMA_FLOOR), clipped to [-CLIP, CLIP], times
-// 1 / sqrt(the size of its group). The mean and the standard deviation are running estimates, exponential moving
-// averages over the finished sides as the design's estimate of ψ, seeded from the statistics of a reference's
-// positions (games/blueprints/runs/diversity_seed.json).
+// The normalization (DiversityNormalizer, the front's for every game: game/diversitynormalizer.h): z = (x - mean) /
+// max(sd, SIGMA_FLOOR), clipped to [-CLIP, CLIP], times 1 / sqrt(the size of its group). The mean and the standard
+// deviation are running estimates, exponential moving averages over the finished sides as the design's estimate of
+// ψ, seeded from the statistics of a reference's positions (games/blueprints/runs/diversity_seed.json).
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <vector>
 
+#include "../diversitynormalizer.h"
 #include "gameencoding.h"
 
 namespace blueprints {
 
-struct DiversityNormalizer;
+struct Diversity;
+// The statistics' running normalization (game/diversitynormalizer.h), as Diversity::Normalizer.
+using DiversityNormalizer = GameInterface::RunningDiversityNormalizer<Diversity>;
 
 struct Diversity {
   static constexpr int NUM_STATISTICS = 57;
@@ -432,60 +435,6 @@ struct Diversity {
       between = std::hypot(au - bu, av - bv);
     }
     out[SPREAD + 4] = std::log1p(between);
-  }
-
-  // Each statistic's weight, 1 / sqrt(the size of its group), so that each group adds the same variance.
-  static double weight(int i) {
-    int g = 0, end = GROUP_SIZE[0];
-    while(i >= end)
-      end += GROUP_SIZE[++g];
-    return 1.0 / std::sqrt(double(GROUP_SIZE[g]));
-  }
-};
-
-// The running standardization of the statistics (Diversity, "The normalization"): each statistic's mean and standard
-// deviation over the positions of every member, as exponential moving averages of x and of x^2. At each finished side
-// (one player's positions in one game), m1 <- alpha m1 + (1 - alpha) (the side's mean of x), and the same for m2 with
-// x^2. Then sd = sqrt(max(0, m2 - m1^2)). The seed is each statistic's mean and standard deviation over a reference's
-// positions, the population's as the reference's.
-struct DiversityNormalizer {
-  static constexpr int N = Diversity::NUM_STATISTICS;
-  double alpha;
-  double m1[N] = {}, m2[N] = {};  // the running averages of x and of x^2
-  double weight[N] = {};
-
-  DiversityNormalizer(const double* seedMean, const double* seedSd, double alpha = Diversity::ALPHA) : alpha(alpha) {
-    for(int i = 0; i < N; i++) {
-      m1[i] = seedMean[i];
-      m2[i] = seedSd[i] * seedSd[i] + seedMean[i] * seedMean[i];
-      weight[i] = Diversity::weight(i);
-    }
-  }
-  // One finished side: the statistics of its positions, one position after another (positions x N numbers). A side
-  // without positions changes nothing.
-  void update(const double* x, int positions) {
-    if(positions <= 0)
-      return;
-    double sum[N] = {}, squares[N] = {};
-    for(int k = 0; k < positions; k++)
-      for(int i = 0; i < N; i++) {
-        const double v = x[size_t(k) * N + i];
-        sum[i] += v;
-        squares[i] += v * v;
-      }
-    for(int i = 0; i < N; i++) {
-      m1[i] = alpha * m1[i] + (1.0 - alpha) * (sum[i] / positions);
-      m2[i] = alpha * m2[i] + (1.0 - alpha) * (squares[i] / positions);
-    }
-  }
-  double mean(int i) const { return m1[i]; }
-  double sd(int i) const { return std::sqrt(std::max(0.0, m2[i] - m1[i] * m1[i])); }
-  // The normalized statistics: (x - mean) / max(sd, SIGMA_FLOOR), clipped to [-CLIP, CLIP], times the group's weight.
-  void z(const double* x, double* out) const {
-    for(int i = 0; i < N; i++) {
-      const double v = (x[i] - m1[i]) / std::max(sd(i), Diversity::SIGMA_FLOOR);
-      out[i] = std::max(-Diversity::CLIP, std::min(Diversity::CLIP, v)) * weight[i];
-    }
   }
 };
 

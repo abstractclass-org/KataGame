@@ -343,7 +343,8 @@
  *                           z(x, out) const writes the normalized statistics of x, update(x, positions) moves the
  *                           running estimates by one finished side (the statistics of its positions, one after
  *                           another), and mean(i) and sd(i) const give statistic i's estimates (self-play's league,
- *                           program/azdbleague.h). Blueprints' 57 statistics
+ *                           program/azdbleague.h). Each game's Normalizer is RunningDiversityNormalizer<Diversity>
+ *                           (game/diversitynormalizer.h), on its groups of statistics. Blueprints' 57 statistics
  *                           (game/blueprints/diversity.h) and 60 moves. Default: none, 0 statistics, 1 move, and
  *                           every member's reward is 0 (diversityStatistics, diversityMoves, diversityStatisticsOf,
  *                           DiversityNormalizer).

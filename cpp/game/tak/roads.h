@@ -1,8 +1,8 @@
 #pragma once
 // The road groups of a position of Tak: the sets of one player's road pieces (its flats and capstones on top) that are
-// joined by orthogonal steps, the edges that each touches, and the empty squares where a flat completes the player's
-// road. AZdb's statistics (diversity.h), the network's inputs and the target of the winning road (gameencoding.h) read
-// them.
+// joined by orthogonal steps (gamerules.h: neighbours, connected and group_reach), the edges that each touches, and the
+// empty squares where a flat completes the player's road. AZdb's statistics (diversity.h), the network's inputs and the
+// target of the winning road (gameencoding.h) read them.
 
 #include <algorithm>
 #include <cstdint>
@@ -11,22 +11,6 @@
 
 namespace tak {
 
-namespace roads_detail {
-// Column x's squares, at compile time.
-constexpr uint64_t column_bits(int x) {
-  uint64_t m = 0;
-  for(int y = 0; y < MAX_LEN; y++)
-    m |= uint64_t(1) << (y * MAX_LEN + x);
-  return m;
-}
-constexpr uint64_t WEST = column_bits(0);
-constexpr uint64_t NOT_WEST = ~WEST, NOT_EAST = ~column_bits(MAX_LEN - 1);
-}  // namespace roads_detail
-
-// The squares that touch a square of m orthogonally.
-inline uint64_t neighbours(uint64_t m) {
-  return ((m & roads_detail::NOT_EAST) << 1) | ((m & roads_detail::NOT_WEST) >> 1) | (m << MAX_LEN) | (m >> MAX_LEN);
-}
 // The flats and capstones on top, the pieces of a road.
 inline uint64_t road_pieces(const Position& p, int who) { return p.owner[who] & ~p.walls; }
 
@@ -34,7 +18,7 @@ inline uint64_t road_pieces(const Position& p, int who) { return p.owner[who] & 
 struct Roads {
   int pieces = 0;   // the road pieces
   int largest = 0;  // those of the largest group
-  int extent = 0;   // the largest extent of one group, the larger of its rows and its columns
+  int extent = 0;   // the largest reach of one group, the larger of its rows and its columns (group_reach)
   bool complete = false;
   // The squares of the groups that touch each edge, by the edge's direction as the moves number it: + the top rank's
   // edge, - the first rank's, > the last file's, < the first file's.
@@ -53,7 +37,7 @@ inline Roads roads(const Position& p, int who) {
   const int n = p.size;
   const uint64_t road = road_pieces(p, who);
   const uint64_t row = (uint64_t(1) << n) - 1;
-  const uint64_t side[4] = {row << ((n - 1) * MAX_LEN), row, roads_detail::WEST << (n - 1), roads_detail::WEST};
+  const uint64_t side[4] = {row << ((n - 1) * MAX_LEN), row, column_mask(0) << (n - 1), column_mask(0)};
   Roads r;
   r.pieces = popcount(road);
   int8_t label[NUM_POINTS];
@@ -61,11 +45,7 @@ inline Roads roads(const Position& p, int who) {
   int groups = 0;
   uint64_t left = road;
   while(left) {
-    uint64_t group = left & (~left + 1), last = 0;
-    while(group != last) {
-      last = group;
-      group |= neighbours(group) & road;
-    }
+    const uint64_t group = connected(left & (~left + 1), road);
     left &= ~group;
     int f = 0;
     for(int d = 0; d < 4; d++)
@@ -75,12 +55,7 @@ inline Roads roads(const Position& p, int who) {
       }
     edges[groups] = uint8_t(f);
     r.complete = r.complete || edges_join(f);
-    uint64_t cols = 0;
-    for(int y = 0; y < n; y++)
-      cols |= (group >> (y * MAX_LEN)) & ((uint64_t(1) << MAX_LEN) - 1);
-    const int rows = (63 - __builtin_clzll(group)) / MAX_LEN - __builtin_ctzll(group) / MAX_LEN + 1;
-    const int columns = (63 - __builtin_clzll(cols)) - __builtin_ctzll(cols) + 1;
-    r.extent = std::max(r.extent, std::max(rows, columns));
+    r.extent = std::max(r.extent, group_reach(group));
     r.largest = std::max(r.largest, popcount(group));
     for(uint64_t g = group; g; g &= g - 1)
       label[__builtin_ctzll(g)] = int8_t(groups);

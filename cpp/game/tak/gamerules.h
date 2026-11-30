@@ -92,8 +92,8 @@ constexpr const char* OPENING_NAMES[2] = {"swap", "double black stack"};  // PTN
 // The setting opening, for the whole process (GameRules::SETTINGS). The rules read it on ply 1.
 inline int opening = SWAP;
 
-inline int point(int x, int y) { return y * MAX_LEN + x; }
-inline uint64_t bit(int i) { return uint64_t(1) << i; }
+constexpr int point(int x, int y) { return y * MAX_LEN + x; }
+constexpr uint64_t bit(int i) { return uint64_t(1) << i; }
 inline int popcount(uint64_t b) { return __builtin_popcountll(b); }
 
 inline int action_point(int action) { return action / CHANNELS; }
@@ -171,7 +171,7 @@ inline uint64_t board_mask(int size) {
     m |= ((uint64_t(1) << size) - 1) << (y * MAX_LEN);
   return m;
 }
-inline uint64_t column_mask(int x) {
+constexpr uint64_t column_mask(int x) {
   uint64_t m = 0;
   for(int y = 0; y < MAX_LEN; y++)
     m |= bit(point(x, y));
@@ -214,25 +214,46 @@ inline void set_top(Position& p, int i, int kind) {
     p.caps |= b;
 }
 
-// Whether the player's flats and capstones on top join opposite edges.
-inline bool has_road(const Position& p, int player) {
-  // The road's squares are on the board, so the masks need not stop at its side.
-  const uint64_t road = p.owner[player] & ~p.walls;
-  const uint64_t west = column_mask(0), notWest = ~west, notEast = ~column_mask(MAX_LEN - 1);
-  const uint64_t row = (uint64_t(1) << p.size) - 1;  // row 1's squares
-  const uint64_t starts[2] = {road & west, road & row};
-  const uint64_t goals[2] = {column_mask(p.size - 1), row << ((p.size - 1) * MAX_LEN)};
-  for(int axis = 0; axis < 2; axis++) {
-    uint64_t group = starts[axis], last = 0;
-    while(group != last) {
-      last = group;
-      group |= (((group & notEast) << 1) | ((group & notWest) >> 1) | (group << MAX_LEN) | (group >> MAX_LEN)) & road;
-    }
-    if(group & goals[axis])
-      return true;
+// The steps of a road: the squares that touch a square of m orthogonally. A step off the board's side can land past
+// its last file or rank (on a board smaller than MAX_LEN) or past bit 63: the callers keep the squares that they need.
+inline uint64_t neighbours(uint64_t m) {
+  constexpr uint64_t notWest = ~column_mask(0), notEast = ~column_mask(MAX_LEN - 1);
+  return ((m & notEast) << 1) | ((m & notWest) >> 1) | (m << MAX_LEN) | (m >> MAX_LEN);
+}
+// The squares of `squares` that orthogonal steps within `squares` reach from `from`, `from` included.
+inline uint64_t connected(uint64_t from, uint64_t squares) {
+  uint64_t group = from, last = 0;
+  while(group != last) {
+    last = group;
+    group |= neighbours(group) & squares;
   }
+  return group;
+}
+// The reach of a group of connected squares, not empty: the larger of the ranks and the files that it spans. The files
+// and the ranks of a connected group are consecutive. The alpha-beta bot's heuristic (gamebot.h, road_reach) and AZdb's
+// longest reach (roads.h, Roads::extent) read it.
+inline int group_reach(uint64_t group) {
+  uint64_t files = 0;
+  for(uint64_t g = group; g; g >>= MAX_LEN)
+    files |= g & ((uint64_t(1) << MAX_LEN) - 1);
+  const int ranks = (63 - __builtin_clzll(group)) / MAX_LEN - __builtin_ctzll(group) / MAX_LEN + 1;
+  const int columns = (63 - __builtin_clzll(files)) - __builtin_ctzll(files) + 1;
+  return ranks > columns ? ranks : columns;
+}
+
+// Whether the squares of `road` join two opposite edges of a board of side n.
+inline bool joins_edges(uint64_t road, int n) {
+  // The road's squares are on the board, so the masks need not stop at its side.
+  const uint64_t row = (uint64_t(1) << n) - 1;  // row 1's squares
+  const uint64_t starts[2] = {road & column_mask(0), road & row};
+  const uint64_t goals[2] = {column_mask(0) << (n - 1), row << ((n - 1) * MAX_LEN)};
+  for(int axis = 0; axis < 2; axis++)
+    if(connected(starts[axis], road) & goals[axis])
+      return true;
   return false;
 }
+// Whether the player's flats and capstones on top join opposite edges.
+inline bool has_road(const Position& p, int player) { return joins_edges(p.owner[player] & ~p.walls, p.size); }
 
 // Sets the end of the game after a move, or in a parsed position: a road first (both: the player who moved last
 // wins), then a full board or a player with no pieces left (the flat count), then the 50-ply rule.

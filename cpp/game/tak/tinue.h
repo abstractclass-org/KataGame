@@ -33,23 +33,6 @@ namespace tinue {
 
 inline bool road_of(const Position& p, int player) { return p.end == ROAD && p.roadWinner == player; }
 
-// Whether the squares of `road` join two opposite edges of a board of side n.
-inline bool joins(uint64_t road, int n) {
-  const uint64_t row = (uint64_t(1) << n) - 1;
-  const uint64_t starts[2] = {road & roads_detail::WEST, road & row};
-  const uint64_t goals[2] = {roads_detail::WEST << (n - 1), row << ((n - 1) * MAX_LEN)};
-  for(int axis = 0; axis < 2; axis++) {
-    uint64_t group = starts[axis], last = 0;
-    while(group != last) {
-      last = group;
-      group |= neighbours(group) & road;
-    }
-    if(group & goals[axis])
-      return true;
-  }
-  return false;
-}
-
 // The position with the other player to move, the same pieces: the moves that the player who moved last would have if
 // the player to move passed. The rules have no pass: only the facts read this position.
 inline Position passed(const Position& p) {
@@ -104,7 +87,7 @@ bool road_candidates(const Position& p, F f) {
     if(i != square) {  // legal_actions gives each square's spreads together
       square = i;
       for(int d = 0; d < 4; d++)
-        can[d] = joins(road | spread_line(p, i, d), p.size);
+        can[d] = joins_edges(road | spread_line(p, i, d), p.size);
     }
     if(can[channel_direction(channel)] && f(m))
       return true;

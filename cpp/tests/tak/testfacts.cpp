@@ -131,7 +131,7 @@ bool proves(const Position& p, const tinue::ProofNode& root, int attacker, int p
 
 // Whether placing flats of the player on the squares of m makes its road.
 bool road_with(const Position& p, int who, uint64_t m) {
-  return tinue::joins(tak::road_pieces(p, who) | m, p.size);
+  return tak::joins_edges(tak::road_pieces(p, who) | m, p.size);
 }
 
 // Whether some set of k empty squares makes the player's road.

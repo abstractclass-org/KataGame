@@ -37,28 +37,15 @@ struct BotRules : GameRules {
 };
 
 // The reach of the player's road groups (joined flats and capstones on top): the most ranks or files that one group
-// spans. A road spans the board's side.
+// spans (gamerules.h, group_reach). A road spans the board's side.
 inline int road_reach(const Position& p, int player) {
-  const uint64_t notWest = ~column_mask(0), notEast = ~column_mask(MAX_LEN - 1);
-  const uint64_t row = (uint64_t(1) << p.size) - 1;
-  uint64_t left = p.owner[player] & ~p.walls;
+  const uint64_t road = p.owner[player] & ~p.walls;
   int reach = 0;
-  while(left) {
-    uint64_t group = left & (~left + 1), last = 0;  // the lowest square left, then every square that joins it
-    while(group != last) {
-      last = group;
-      group |= (((group & notEast) << 1) | ((group & notWest) >> 1) | (group << MAX_LEN) | (group >> MAX_LEN)) & left;
-    }
+  for(uint64_t left = road; left;) {
+    // The lowest square left, and every square joined to it.
+    const uint64_t group = connected(left & (~left + 1), road);
     left &= ~group;
-    // A group is connected, so the files that it has a square on are consecutive, and so are the ranks.
-    uint64_t files = 0;
-    int ranks = 0;
-    for(int y = 0; y < p.size; y++) {
-      const uint64_t squares = (group >> (y * MAX_LEN)) & row;
-      files |= squares;
-      ranks += squares != 0;
-    }
-    reach = std::max(reach, std::max(popcount(files), ranks));
+    reach = std::max(reach, group_reach(group));
   }
   return reach;
 }

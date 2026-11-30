@@ -34,11 +34,7 @@ inline std::vector<Group> groups(const Position& p, int who) {
   const uint64_t road = road_pieces(p, who);
   uint64_t left = road;
   while(left) {
-    uint64_t group = left & (~left + 1), last = 0;
-    while(group != last) {
-      last = group;
-      group |= neighbours(group) & road;
-    }
+    const uint64_t group = connected(left & (~left + 1), road);
     left &= ~group;
     Group g;
     g.squares = group;
