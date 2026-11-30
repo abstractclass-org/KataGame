@@ -41,10 +41,15 @@ def test_tak_gives_its_policy_channels_of_each_board():
 def test_a_checkpoint_of_the_trainers_board_loads_every_tensor_as_it_is(game, tmp_path):
     saved = network(game)
     path = tmp_path / "checkpoint.ckpt"
-    torch.save({"config": config(game), "model": saved.state_dict()}, path)
+    state = {"module._orig_mod." + name: tensor for name, tensor in saved.state_dict().items()}
+    for name in ("score_belief_offset_vector", "score_belief_offset_bias_vector", "score_belief_parity_vector"):
+        state["module._orig_mod.value_head." + name] = torch.zeros(1)
+    torch.save({"config": config(game), "model": state}, path)
     loaded, _, _ = load_model(str(path), use_swa=False, device="cpu")
     fresh = Model(config(game), games.get(game).MAX_BOARD_LEN)
-    load_weights(fresh, saved.state_dict())
+    result = load_weights(fresh, saved.state_dict())
+    assert result.missing_keys == []
+    assert result.unexpected_keys == []
     for model in (loaded, fresh):
         state = model.state_dict()
         assert state.keys() == saved.state_dict().keys()
@@ -75,8 +80,12 @@ def test_a_game_without_policy_channels_of_a_board_gives_the_channels(monkeypatc
         load_weights(network("tak"), other.state_dict())
 
 
-def test_another_error_of_the_load_stays_pytorchs():
+@pytest.mark.parametrize("missing", [True, False])
+def test_another_error_of_the_load_stays_pytorchs(missing):
     state = network("tak").state_dict()
-    state.pop("policy_head.conv2p.weight")
-    with pytest.raises(RuntimeError, match="Missing key"):
+    if missing:
+        state.pop("policy_head.conv2p.weight")
+    else:
+        state["unexpected"] = torch.zeros(1)
+    with pytest.raises(RuntimeError, match="Missing key" if missing else "Unexpected key"):
         load_weights(network("tak"), state)

@@ -63,7 +63,7 @@ def load_weights(model, model_state_dict):
     """model.load_state_dict(model_state_dict). KataGame fork (abscls-shfz.36): when a tensor's shape differs, the error
     names the model's board and the checkpoint's, not only PyTorch's shapes, which stay as its cause."""
     try:
-        model.load_state_dict(model_state_dict)
+        return model.load_state_dict(model_state_dict)
     except RuntimeError as e:
         if "size mismatch" not in str(e):
             raise
