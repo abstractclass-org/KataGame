@@ -1,8 +1,7 @@
 // The running normalization of AZdb's statistics (game/diversitynormalizer.h), the front's for every game, without a
 // build of katago (the engine repository's abscls-shfz.26): on a stub game of three statistics in two groups, the
-// weights of the groups, z with its floor and its clip, and the running averages after finished sides. A game's own
-// tests check its normalizer on its own groups (tests/tak/testdiversity.cpp; Blueprints' in the engine repository,
-// games/blueprints/tests/test_diversity_cpp.py).
+// weights of the groups, z with its floor and its clip, and the running averages after finished sides. Each game's
+// own tests check its normalizer on its own groups.
 //
 // Built and run in WSL, from katagame/cpp:
 //   g++ -std=c++17 -O2 -iquote . tests/testdiversitynormalizer.cpp -o testdiversitynormalizer

@@ -5,6 +5,7 @@
 //     the rest, against a plain Python computation);
 //   - each statistic on the 8 images of a position;
 //   - the normalizer's z, its floor, its clip, the weights of the groups and one finished side.
+//   - the shared road helpers on made-up roads, with walls, capstones and mixed stacks on each board size.
 //
 // Built and run in WSL, from katagame/cpp:
 //   g++ -std=c++17 -O2 -iquote . tests/tak/testdiversity.cpp -o testdiversity
@@ -18,6 +19,7 @@
 #include <type_traits>
 
 #include "../../game/tak/diversity.h"
+#include "../../game/tak/gamebot.h"
 
 using namespace std;
 
@@ -138,6 +140,53 @@ void symmetries() {
   }
 }
 
+void roadHelpers() {
+  using namespace tak;
+  for(int n = MIN_LEN; n <= MAX_LEN; n++)
+    for(int who = 0; who < 2; who++)
+      for(int axis = 0; axis < 2; axis++)
+        for(int edge : {0, n - 1}) {
+          const string label = to_string(n) + ", player " + to_string(who) + ", axis " + to_string(axis) +
+                               ", edge " + to_string(edge);
+          Position p;
+          GameRules::new_game(n, n, p);
+          check(!has_road(p, who) && road_reach(p, who) == 0, "no road pieces: " + label);
+          // A full rank or file, including the last rank/file and bit 63 on 8x8. Every road piece
+          // tops a stack with the other colour below it. Boards with capstones use one in the road's middle.
+          const int middle = axis == 0 ? point(n / 2, edge) : point(edge, n / 2);
+          for(int k = 0; k < n; k++) {
+            const int i = axis == 0 ? point(k, edge) : point(edge, k);
+            put(p, i, uint64_t(1 - who), 1);
+            put(p, i, uint64_t(who), 1);
+            set_top(p, i, i == middle && CAPSTONES[n] > 0 ? CAP : FLAT);
+          }
+          const Roads full = roads(p, who);
+          check(has_road(p, who) && full.complete && full.winning() == p.owner[who], "complete road: " + label);
+          check(full.extent == n && road_reach(p, who) == n, "full reach: " + label);
+          check(!has_road(p, 1 - who), "buried pieces make no road: " + label);
+          // A wall beside the road does not break it. A wall within the road does, and cannot be completed by a
+          // placement. The two remaining groups span n / 2 and n - n / 2 - 1 squares.
+          Position blocked = p;
+          const int beside = axis == 0 ? point(n / 2, edge == 0 ? 1 : n - 2) :
+                                        point(edge == 0 ? 1 : n - 2, n / 2);
+          put(blocked, beside, uint64_t(who), 1);
+          set_top(blocked, beside, WALL);
+          check(has_road(blocked, who), "wall beside a road: " + label);
+          set_top(blocked, middle, WALL);
+          const Roads split = roads(blocked, who);
+          check(!has_road(blocked, who) && !split.complete && split.completing == 0, "wall splits a road: " + label);
+          check(split.extent == n / 2 && road_reach(blocked, who) == n / 2, "split reach: " + label);
+          // Cover a flat in the road: the buried road piece no longer belongs to its owner's road.
+          Position covered = p;
+          const int end = axis == 0 ? point(0, edge) : point(edge, 0);
+          put(covered, end, uint64_t(1 - who), 1);
+          set_top(covered, end, FLAT);
+          check(!has_road(covered, who) && road_reach(covered, who) == n - 1, "only the stack top counts: " + label);
+        }
+  const uint64_t east = bit(point(MAX_LEN - 1, 0)), west = bit(point(0, 1));
+  check(!(neighbours(east) & west) && connected(east, east | west) == east, "a step cannot wrap to the next rank");
+}
+
 void normalizer() {
   double mean[24], sd[24], x[24], z[24];
   for(int i = 0; i < 24; i++) {
@@ -173,6 +222,7 @@ void normalizer() {
 int main() {
   byHand();
   symmetries();
+  roadHelpers();
   normalizer();
   if(failures > 0)
     printf("%d checks failed\n", failures);
