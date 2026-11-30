@@ -2,7 +2,7 @@
 // build's game, which must give AZdb's statistics (GameInterface: Diversity, as Blueprints and Tak do). The engine
 // repository's games/blueprints/docs/research/diversity-players.md, "The search". In a game whose turns have one action
 // (Tak), the chains are the last 3 and 4 actions, and the transposition is P's two moves in both orders around the
-// opponent's reply. The checks:
+// opponent's reply, then the same actions until the history holds neither order. The checks:
 //   - member 0 with the term's settings (λ and a state) searches as the search without them: the same visits, values
 //     and moves (w = 0);
 //   - D on chains, where each depth allows one move, so that the searches with and without the term have the same
@@ -14,10 +14,11 @@
 //   - a transposition: P's two moves in both orders (Blueprints: two edits, which change the hands only) reach one node
 //     of the search's graph through other nodes, whose rewards differ. Each parent reads that node, and its value holds
 //     its own reward once and no earlier one: KataGo's utility of its evaluation plus w s_P times its reward and its
-//     head's return. The graph key holds the history planes, so in a game whose turns have one action the orders can
-//     meet only when the moves leave the same history. Tak's history keeps the square that a spread left apart from
-//     the squares where it landed, so none of its random games has one (abscls-shfz.35): the test prints the counts of
-//     its search, skips this check, and runs the rest. Every other game fails when it finds none;
+//     head's return. The graph key holds the history planes, so in a game whose turns have one action the orders meet
+//     only when the history holds neither: both orders reach one board, and the same actions follow until the keys
+//     are equal (Tak: 5 actions, as its history holds 5 moves; abscls-shfz.37). At each depth after the root, the
+//     search may play only the line's action, so that each order's line gets visits whatever the priors, and the node
+//     is a leaf. The test fails when it finds none;
 //   - on the game's last move, where every move ends the game, a member with w > 0 prefers the move with the larger
 //     reward to the move that the search without the term prefers, and with the reward's sign turned the other move;
 //   - a search of member 3 after a search of member 2 on the same evaluator reads member 3's evaluations only;
@@ -534,23 +535,58 @@ static bool commutingMoves(
   return false;
 }
 
-//What the searches for a transposition around a reply met (commutingMovesAroundAReply): the candidates (both orders'
-//3 actions legal, the game not over after them), those whose last positions have one board (Board::pos_hash), and
-//those whose last positions have one graph key.
-struct AroundAReplyCounts {
-  long long candidates = 0, equalBoards = 0, equalKeys = 0;
-};
-
-//A transposition of a game whose turns have one action: a position R of the game where P's two moves m1 and m2 and the
-//opponent's reply x reach one node in the orders m1 x m2 and m2 x m1, through other nodes. After it, none of the three
-//is legal (placements). one and two are the positions along both orders. False when the game has none. The graph key
-//holds the history planes (input_hash), so the orders meet only when m1 and m2 leave the same history: in Tak, whose
-//history keeps the square that a spread left apart from the squares where it landed, no such pair turns up. counts
-//adds what the search met.
-static bool commutingMovesAroundAReply(
-  NNEvaluator* nnEval, const vector<Position>& game, Rand& rand, vector<Position>& one, vector<Position>& two,
-  AroundAReplyCounts& counts
+//The moves of a search from the root of lines that may follow only the lines: each line's action at depth j from depth
+//j on (the least such depth when the lines share an action). mine are the moves of the root's player, theirs those of
+//the other player.
+static void lineMoves(
+  const vector<const vector<Position>*>& lines, vector<pair<Loc, int>>& mine, vector<pair<Loc, int>>& theirs
 ) {
+  const Player P = (*lines[0])[0].pla();
+  map<Loc, int> m, t;
+  for(const vector<Position>* line: lines)
+    for(size_t j = 0; j + 1 < line->size(); j++) {
+      map<Loc, int>& depths = (*line)[j + 1].lastPla() == P ? m : t;
+      const Loc loc = (*line)[j + 1].lastLoc();
+      if(depths.count(loc) == 0 || depths[loc] > (int)j)
+        depths[loc] = (int)j;
+    }
+  mine.assign(m.begin(), m.end());
+  theirs.assign(t.begin(), t.end());
+}
+
+//Whether a search from line[0] that may play only mine (the root's player) and theirs (lineMoves) has, at each depth j
+//from 1 on, line[j + 1]'s action as its only legal move, and none at the line's end, where the game goes on: so that
+//its nodes from depth 1 on form a chain that ends in a leaf.
+static bool onlyLine(
+  const vector<Position>& line, const vector<pair<Loc, int>>& mine, const vector<pair<Loc, int>>& theirs
+) {
+  for(size_t j = 1; j < line.size(); j++) {
+    const bool end = j + 1 == line.size();
+    if(line[j].hist.isGameFinished)
+      return false;
+    int legal = 0;
+    bool next = false;
+    for(const pair<Loc, int>& a: line[j].pla() == line[0].pla() ? mine : theirs)
+      if(a.second <= (int)j && line[j].legal(a.first)) {
+        legal++;
+        next = next || (!end && a.first == line[j + 1].lastLoc());
+      }
+    if(legal != (end ? 0 : 1) || (!end && !next))
+      return false;
+  }
+  return true;
+}
+
+//A transposition of a game whose turns have one action: a position R of the game where P's two moves m1 and m2 around
+//the opponent's reply x, in the orders m1 x m2 and m2 x m1, reach one board, and the same actions after them reach one
+//node of the search's graph through other nodes. The graph key holds the history planes (input_hash), so the orders
+//meet only where the history holds neither: the actions after them go on until the keys are equal (Tak: 5 actions, as
+//its history holds 5 moves). one and two are the positions along both lines, and a search of R that may play only the
+//lines' moves (lineMoves) follows each line alone to a leaf. False when the game has none.
+static bool commutingMovesAroundAReply(
+  NNEvaluator* nnEval, const vector<Position>& game, Rand& rand, vector<Position>& one, vector<Position>& two
+) {
+  const int MAX_AFTER = 8;
   for(size_t i = 2; i + 10 < game.size(); i++) {
     const Position& R = game[i];
     for(int tries = 0; tries < 20; tries++) {
@@ -563,17 +599,28 @@ static bool commutingMovesAroundAReply(
       const Loc x = replies[rand.nextUInt((uint32_t)replies.size())];
       one = play(R, {m1, x, m2});
       two = play(R, {m2, x, m1});
-      if(one.size() != 4 || two.size() != 4 || one[3].hist.isGameFinished)
+      if(one.size() != 4 || two.size() != 4 || one[3].board.pos_hash != two[3].board.pos_hash)
         continue;
-      const bool sameKey = graphKey(one[3]) == graphKey(two[3]);
-      counts.candidates++;
-      counts.equalBoards += one[3].board.pos_hash == two[3].board.pos_hash ? 1 : 0;
-      counts.equalKeys += sameKey ? 1 : 0;
-      if(!sameKey || graphKey(one[1]) == graphKey(two[1]) || graphKey(one[2]) == graphKey(two[2]) ||
-         one[2].legal(m1) || two[2].legal(m2) || one[3].legal(x))
+      //The same actions on both lines, until the keys are equal.
+      while(graphKey(one.back()) != graphKey(two.back()) && (int)one.size() < 4 + MAX_AFTER &&
+            !one.back().hist.isGameFinished) {
+        const vector<Loc> next = searchableMoves(nnEval, one.back());
+        const Loc y = next.empty() ? Board::NULL_LOC : next[rand.nextUInt((uint32_t)next.size())];
+        if(y == Board::NULL_LOC || !two.back().legal(y))
+          break;
+        one.push_back(one.back().after(y));
+        two.push_back(two.back().after(y));
+      }
+      const int LAST = (int)one.size() - 1;
+      bool meetLast = graphKey(one[LAST]) == graphKey(two[LAST]);  //at the lines' end only
+      for(int j = 1; j < LAST && meetLast; j++)
+        meetLast = graphKey(one[j]) != graphKey(two[j]);
+      vector<pair<Loc, int>> mine, theirs;
+      lineMoves({&one, &two}, mine, theirs);
+      if(!meetLast ||!onlyLine(one, mine, theirs) || !onlyLine(two, mine, theirs))
         continue;
       bool all = true;
-      for(int j = 0; j < 3 && all; j++)
+      for(int j = 0; j < LAST && all; j++)
         all = searchable(nnEval, one[j], one[j + 1].lastLoc()) && searchable(nnEval, two[j], two[j + 1].lastLoc());
       if(all)
         return true;
@@ -952,10 +999,9 @@ int main(int argc, char** argv) {
   //and LONG actions start with each player, which has a transposition (commutingMoves), and whose last move has two
   //moves that end the game.
   const int LONG = TURNS ? 5 : 4, MAX_SEEDS = TURNS ? 50 : 1000;
-  vector<Position> game, one, two, chained;
-  int seed = 0, chainedSeed = -1;
+  vector<Position> game, one, two;
+  int seed = 0;
   bool found = false;
-  AroundAReplyCounts aroundAReply;
   for(; seed < MAX_SEEDS && !found; seed++) {
     Rand rand("testdiversitysearch game " + Global::intToString(seed));
     game = randomGame(rand);
@@ -966,35 +1012,13 @@ int main(int argc, char** argv) {
     for(int j = G - LONG + 1; j <= G; j++)
       whole = whole && game[j].endsMove();
     const vector<Position> last3 = lineOf(game, G - 3), lastLong = lineOf(game, G - LONG);
-    const bool chains = whole && last3[0].pla() != lastLong[0].pla() && chainBelow(last3, chainMoves(last3)) &&
-      chainBelow(lastLong, chainMoves(lastLong)) && (TURNS || endingMoves(game[G - 1]) >= 2);
-    if(chains && chainedSeed < 0) {
-      chained = game;
-      chainedSeed = seed;
-    }
-    found = chains && (TURNS ? commutingMoves(nnEval, game, rand, one, two)
-                             : commutingMovesAroundAReply(nnEval, game, rand, one, two, aroundAReply));
+    found = whole && last3[0].pla() != lastLong[0].pla() && chainBelow(last3, chainMoves(last3)) &&
+      chainBelow(lastLong, chainMoves(lastLong)) && (TURNS || endingMoves(game[G - 1]) >= 2) &&
+      (TURNS ? commutingMoves(nnEval, game, rand, one, two) : commutingMovesAroundAReply(nnEval, game, rand, one, two));
   }
-  //A game whose turns have one action can have no transposition within the history's reach: the graph key holds the
-  //history planes, and a history that tells each move apart (Tak's keeps the square that a spread left apart from the
-  //squares where it landed) leaves no two orders of P's moves around a reply with one key (abscls-shfz.35). Then the
-  //test prints what its search met, skips the transposition's check, and runs the rest on the first game with the
-  //chains: the checks of the paths to a node below still hold there (paths of other lengths, and paths that differ
-  //before the history's reach). The search must have met orders that reach one board, so that only the graph key kept
-  //them apart. Every other game, a game with no chains, and a game whose orders never reach one board fail as before.
-  const bool skipTranspositions = !found && !TURNS && chainedSeed >= 0 && aroundAReply.equalBoards > 0;
-  if(!found && !skipTranspositions) {
+  if(!found) {
     fprintf(stderr, "no random game of %d has the chains and the transposition that the test needs\n", MAX_SEEDS);
     return 1;
-  }
-  if(skipTranspositions) {
-    printf("transposition: none in %d random games: %lld candidates of P's two moves around a reply, %lld with one "
-           "board in both orders, %lld with one graph key, 0 transpositions\n", MAX_SEEDS, aroundAReply.candidates,
-           aroundAReply.equalBoards, aroundAReply.equalKeys);
-    printf("transposition: the graph key holds the history, and the split history keeps a spread and its reverse "
-           "apart, so no two orders meet within the history's reach. Skipped: the transposition check\n");
-    game = chained;
-    seed = chainedSeed + 1;
   }
   const int G = (int)game.size() - 1;
   printf("game: seed %d, %d actions\n", seed - 1, G);
@@ -1040,17 +1064,21 @@ int main(int argc, char** argv) {
            PlayerIO::playerToString(Pa).c_str(), PlayerIO::playerToString(Pb).c_str(), LONG);
   }
 
-  //A transposition: P's moves m1 then m2, and m2 then m1, reach one node N, the last of each order's LAST actions. The
-  //search may play only their actions, from the root on, and the opponent its reply between them where the turns have
-  //one action, else nothing, so that N is a leaf. Skipped when the game has no transposition (above).
-  if(!skipTranspositions) {
+  //A transposition: P's moves m1 then m2, and m2 then m1, reach one node N, the last of each order's LAST actions. In a
+  //game whose turns have several actions, the search may play only their actions, from the root on, so that N is a
+  //leaf. Where the turns have one action, the opponent's reply comes between them and the same actions follow them,
+  //and the search may play each line's action from its depth on (lineMoves), so that it follows each line alone.
+  {
     const Position& R = one[0];
     const Player P = R.pla();
     const int LAST = (int)one.size() - 1;
     vector<pair<Loc, int>> allowed, allowedReplies;
-    for(int j = 1; j <= LAST; j++)
-      for(const vector<Position>* line: {&one, &two})
-        ((*line)[j].lastPla() == P ? allowed : allowedReplies).push_back({(*line)[j].lastLoc(), 0});
+    if(TURNS) {
+      for(int j = 1; j <= LAST; j++)
+        for(const vector<Position>* line: {&one, &two})
+          ((*line)[j].lastPla() == P ? allowed : allowedReplies).push_back({(*line)[j].lastLoc(), 0});
+    } else
+      lineMoves({&one, &two}, allowed, allowedReplies);
     //A flat root policy, so that both orders get visits whatever their priors.
     SearchParams flat = params(60, member, lambda);
     flat.rootPolicyTemperature = flat.rootPolicyTemperatureEarly = 1000.0;
@@ -1096,23 +1124,37 @@ int main(int argc, char** argv) {
     check(sum1 != sum2, "transposition: the orders' sums of rewards differ");
     if(shared) {
       //N's value holds its own reward once and none of either order's earlier rewards: KataGo's utility of its
-      //evaluation, plus w s_P times its reward and the head's return after it (output B: the opponent moves).
+      //evaluation, plus w s_P times its reward and the head's return after it (output B where the opponent moves, A
+      //where P moves). Its reward is that of P's move into it, and none after the opponent's (Tak's line of 8 actions).
       const SearchNode& N = *nodes1[LAST];
       const NNOutput* out = N.getNNOutput();
       const double rN = rewardFor(*state, member, one[LAST], P);
-      check(childrenOf(N).empty() && out != NULL && N.nextPla != P && rN != 0.0, "transposition: the node is a leaf");
+      check(childrenOf(N).empty() && out != NULL && (N.nextPla != P) == (rN != 0.0),
+            "transposition: the node is a leaf");
       if(out != NULL) {
         //The node's evaluation has the history of the order that created it.
+        const double headReturn = N.nextPla == P ? out->intrinsicA : out->intrinsicB;
         double expected[2];
         for(int k = 0; k < 2; k++)
-          expected[k] =
-            nnUtility(nnEval, logger, (k == 0 ? one : two)[LAST], member) + wP * (rN + out->intrinsicB);
+          expected[k] = nnUtility(nnEval, logger, (k == 0 ? one : two)[LAST], member) + wP * (rN + headReturn);
         check(near(utilityOf(N), expected[0]) || near(utilityOf(N), expected[1]), "transposition: the node's value (" +
               Global::doubleToString(utilityOf(N)) + " vs " + Global::doubleToString(expected[0]) + ")");
       }
       printf("transposition: at action %d, two orders of P's moves meet in one node of %lld visits; the orders' "
              "rewards before it sum to %.6f and %.6f\n", (int)R.hist.moveHistory.size(), (long long)visitsOf(N),
              sum1 - rN, sum2 - rN);
+      if(!TURNS) {
+        string lines[2];
+        for(int k = 0; k < 2; k++) {
+          const vector<Position>& line = k == 0 ? one : two;
+          for(int j = 1; j <= LAST; j++)
+            lines[k] += (j > 1 ? " " : "") + Location::toString(line[j].lastLoc(), line[j - 1].board);
+        }
+        printf("transposition: the lines %s and %s (P's moves around a reply, then %d actions that leave the history "
+               "of neither order) reach the node through %lld and %lld visits of their first nodes\n",
+               lines[0].c_str(), lines[1].c_str(), LAST - 3, (long long)visitsOf(*nodes1[1]),
+               (long long)visitsOf(*nodes2[1]));
+      }
     }
   }
 
