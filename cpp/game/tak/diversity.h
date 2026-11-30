@@ -24,11 +24,12 @@
 //   of its top pieces; and the player's walls next to a road piece of the other player's, as a share of its walls.
 // - Edges (2): for P, then O: the player's top pieces on the edge squares, as a share of its top pieces, over the edge
 //   squares' share of the board, 4 (N - 1) / N^2: 1 for play that does not favour the edges.
-// - Tempo (2): for P, then O: the share of the player's moves that were spreads. A player's moves are its plies, and
-//   its placements are its starting reserve less its reserve now. The swap opening keeps this true: each player places
-//   one piece of the other's and has one piece placed for it. Before both players have moved (ply 2), the share is 0:
-//   the first two plies are placements, and White's first one is of Black's reserve. Under the double black stack,
-//   Black's first piece is two flats from Black's reserve, so Black's placements are one fewer than its reserve shows.
+// - Tempo (2): for P, then O: the share of the player's moves that were stack moves. A player's moves are its plies,
+//   and its placements are its starting reserve less its reserve now. The swap opening keeps this true: each player
+//   places one piece of the other's and has one piece placed for it. Before both players have moved (ply 2), the share
+//   is 0: the first two plies are placements, and White's first one is of Black's reserve. Under the double black
+//   stack, Black's first piece is two flats from Black's reserve, so Black's placements are one fewer than its reserve
+//   shows.
 //
 // The normalization (DiversityNormalizer, the front's for every game: game/diversitynormalizer.h): z = (x - mean) /
 // max(sd, SIGMA_FLOOR), clipped to [-CLIP, CLIP], times 1 / sqrt(the size of its group). The mean and the standard
@@ -126,7 +127,7 @@ struct Diversity {
     return s;
   }
 
-  // The share of the player's moves that were spreads (the header comment's "Tempo").
+  // The share of the player's moves that were stack moves (the header comment's "Tempo").
   static double spread_share(const Position& p, int who) {
     const int moves = who == 0 ? (p.ply + 1) / 2 : p.ply / 2;
     if(p.ply < 2)

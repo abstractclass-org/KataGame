@@ -42,9 +42,9 @@ inline Position passed(const Position& p) {
 }
 
 namespace detail {
-// The squares that a spread from square i in the direction can change: i and the squares of its run, the wall at the
-// run's end too (a capstone can flatten it). A spread changes no other square's top, so a road that a spread makes lies
-// in the player's road pieces and these squares.
+// The squares that a stack move from square i in the direction can change: i and the squares of its run, the wall at
+// the run's end too (a capstone can flatten it). A stack move changes no other square's top, so a road that a stack
+// move makes lies in the player's road pieces and these squares.
 inline uint64_t spread_line(const Position& p, int i, int direction) {
   bool wallAfter;
   const int open = open_run(p, i, direction, wallAfter);
@@ -60,8 +60,8 @@ inline uint64_t spread_line(const Position& p, int i, int direction) {
 }
 
 // Calls f(action) for each legal move of the player to move that can make that player's road: the placements on the
-// squares that complete it (a flat and a capstone, as the reserve has them), and the spreads whose line can join it (a
-// superset: f plays each). Stops when f is true.
+// squares that complete it (a flat and a capstone, as the reserve has them), and the stack moves whose line can join it
+// (a superset: f plays each). Stops when f is true.
 template <class F>
 bool road_candidates(const Position& p, F f) {
   if(GameRules::terminal(p) || p.ply < 2)
@@ -84,7 +84,7 @@ bool road_candidates(const Position& p, F f) {
     if(channel < 3)
       continue;
     const int i = action_point(m);
-    if(i != square) {  // legal_actions gives each square's spreads together
+    if(i != square) {  // legal_actions gives each square's stack moves together
       square = i;
       for(int d = 0; d < 4; d++)
         can[d] = joins_edges(road | spread_line(p, i, d), p.size);
@@ -97,7 +97,8 @@ bool road_candidates(const Position& p, F f) {
 }  // namespace detail
 
 // Every move with which the player to move wins at once by a road: the placements of a flat or a capstone (a wall never
-// completes a road) and the spreads. A move that makes both roads wins for the mover. In the order of legal_actions.
+// completes a road) and the stack moves. A move that makes both roads wins for the mover. In the order of
+// legal_actions.
 inline void road_wins(const Position& p, std::vector<int>& out) {
   out.clear();
   const int me = GameRules::next_player(p);

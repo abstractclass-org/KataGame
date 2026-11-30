@@ -76,7 +76,7 @@ void byHand() {
   near(x[tak::Diversity::ROADS + 2], 1.0, "one group holds every road piece");
   near(x[tak::Diversity::ROADS + 3], 0.0, "the opponent threatens no road");
   near(x[tak::Diversity::EDGES], 1.0 / (16.0 / 25.0), "every top piece is on the edge, over the edge's share");
-  near(x[tak::Diversity::TEMPO], 0.0, "no spread");
+  near(x[tak::Diversity::TEMPO], 0.0, "no stack move");
   GameInterface::diversityStatisticsOf<StubEncoding>(position(FULL_ROW), 0, x);
   near(x[tak::Diversity::ROADS], 0.0, "a complete road leaves no threat");
   near(x[tak::Diversity::ROADS + 1], 0.8, "a complete road of White reaches N - 1");

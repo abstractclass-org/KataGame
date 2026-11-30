@@ -82,8 +82,8 @@ A module may also give these optional members (mask_targets and loss_coefficient
                         move's plane and its pass input together (data_processing_pytorch.apply_history_dropout). In
                         the rows of the inputs version 11 of a game with turn inputs, the items are the turns
                         (NUM_HISTORY_TURNS). It divides NUM_HISTORY_PLANES. Tak: 5, the last moves, each the square
-                        that a spread left and the squares where pieces landed. Default: NUM_HISTORY_PLANES, a draw for
-                        each plane (history_items).
+                        that a stack move left and the squares where pieces landed. Default: NUM_HISTORY_PLANES, a draw
+                        for each plane (history_items).
   NUM_AREA_SPATIAL_INPUTS
                         the game's planes of closed areas (C++ GameInterface), which the inputs version 12 adds after
                         version 11's planes. They are points of the board, so apply_symmetry_inputs moves them as

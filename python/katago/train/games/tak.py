@@ -4,11 +4,11 @@ gives them (game/tak/gameencoding.h), then the augmentation of its training rows
 MAX_BOARD_LEN is the one place of the network's board. CMake reads its number for a build of katago
 (cpp/CMakeLists.txt, KATAGAME_NETWORK_BOARD_LEN), so a build and this module have the same board and channels.
 
-A move is one action: the channel of its square says the placement's kind, or the spread's direction and drop pattern
-(C++ gamerules.h). A spread's direction turns with the board: a flip of x swaps > and <, a flip of y swaps + and -, and
-the transpose swaps + with > and - with <. The input planes of the road groups' edges turn alike. The other planes (the
-pieces to depth 13, the counts deeper, the history's squares left and landed) and the value targets move as pixels. The
-image of a row does not depend on its position, so both policy targets map alike.
+A move is one action: the channel of its square says the placement's kind, or the stack move's direction and drop
+pattern (C++ gamerules.h). A stack move's direction turns with the board: a flip of x swaps > and <, a flip of y swaps +
+and -, and the transpose swaps + with > and - with <. The input planes of the road groups' edges turn alike. The other
+planes (the pieces to depth 13, the counts deeper, the history's squares left and landed) and the value targets move as
+pixels. The image of a row does not depend on its position, so both policy targets map alike.
 
 The rows of a 5 x 5 board are in the corner of the network's 6 x 6, and a flip moves them to another side, as KataGo's
 rows of a board smaller than the network's move. So the policy's mask reads the board from the on-board plane.
@@ -36,7 +36,7 @@ def policy_channels(board):
 POLICY_CHANNELS = policy_channels(MAX_BOARD_LEN)
 NUM_SPATIAL_INPUTS = 58  # 59 with the on-board plane
 NUM_GLOBAL_INPUTS = 14
-HISTORY_PLANE = 48       # each of the last 5 moves, newest first: the square that a spread left, the squares landed
+HISTORY_PLANE = 48       # each of the last 5 moves, newest first: the square that a stack move left, the squares landed
 NUM_HISTORY_PLANES = 10
 NUM_HISTORY_ITEMS = 5    # the history dropout clears both planes of a move together
 SYMMETRIES = 0xFF
@@ -108,15 +108,15 @@ def _policy_sources(symmetry, device):
 
 
 def apply_symmetry_policy(policy, symmetry, binary_inputs, global_inputs):
-    """Policy-shaped targets (N, C, MAX_BOARD_LEN^2 * POLICY_CHANNELS + 1): the squares move, each spread's channel goes
-    to its direction's image, and pass stays last."""
+    """Policy-shaped targets (N, C, MAX_BOARD_LEN^2 * POLICY_CHANNELS + 1): the squares move, each stack move's channel
+    goes to its direction's image, and pass stays last."""
     if symmetry == 0:
         return policy
     return policy[..., _policy_sources(symmetry, policy.device)]
 
 
 def _image_policy(policy, symmetry):
-    """apply_symmetry_policy's image, step by step: the squares as pixels, then the spreads' channels."""
+    """apply_symmetry_policy's image, step by step: the squares as pixels, then the stack moves' channels."""
     n, c, _ = policy.shape
     points = policy[:, :, :-1].reshape(n, c, MAX_BOARD_LEN, MAX_BOARD_LEN, POLICY_CHANNELS).movedim(-1, 2)
     points = apply_symmetry_points(points, symmetry).movedim(2, -1)
@@ -149,8 +149,8 @@ def _patterns(device):
 
 def policy_mask(on_board):
     """The moves that a position of the rows' board can have (N, policy), from the on-board plane (N, y, x): a placement
-    on each square of the board, and a spread whose steps stay on the board with a pickup of at most its side. Pass is
-    never legal."""
+    on each square of the board, and a stack move whose steps stay on the board with a pickup of at most its side. Pass
+    is never legal."""
     on = on_board > 0.5
     n, device = on.shape[0], on.device
     side = on.any(dim=1).sum(dim=1)  # the files of the board: it is square

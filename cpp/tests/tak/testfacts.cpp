@@ -190,14 +190,14 @@ void by_hand() {
   expect(l.solve(p, 0) == tinue::NOT_PROVEN, "by hand: not proven at 1 node");
   expect(l.created == 1, "by hand: iterative deepening stays within the node limit");
 
-  // The spread filter includes the wall that ends the open run, and no square past the edge.
+  // A stack move's line (spread_line) includes the wall that ends the open run, and no square past the edge.
   Position wall = p;
   const int c3 = tak::point(2, 2), d3 = tak::point(3, 2);
   wall.walls |= tak::bit(d3);
   expect(tinue::detail::spread_line(wall, c3, 2) == (tak::bit(c3) | tak::bit(d3)),
-         "by hand: the spread line includes the wall");
+         "by hand: a stack move's line includes the wall");
   expect(tinue::detail::spread_line(p, tak::point(4, 1), 2) == tak::bit(tak::point(4, 1)),
-         "by hand: the spread line stops at the edge");
+         "by hand: a stack move's line stops at the edge");
 
   // The road groups and their edges.
   const vector<facts::Group> white = facts::groups(p, 0);
@@ -230,7 +230,7 @@ Position random_position(mt19937_64& rng, int size, int n) {
     vector<int> moves;
     for(int k = 0; k < n && !GameRules::terminal(p); k++) {
       GameRules::legal_actions(p, moves);
-      // Placements more often than spreads, so the boards fill as games do.
+      // Placements more often than stack moves, so the boards fill as games do.
       int m = moves[rng() % moves.size()];
       for(int t = 0; t < 2 && tak::action_channel(m) >= 3; t++)
         m = moves[rng() % moves.size()];

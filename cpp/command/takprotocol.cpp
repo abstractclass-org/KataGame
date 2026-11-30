@@ -39,7 +39,7 @@
 //                        whether the attacker (default: the mover) forces a road against every defence within the
 //                        plies: "proven" with the plies and the proof tree to the depth "tree", "none", or "not proven"
 //                        at the node limit
-//   "stacks": [squares]  each stack's pieces, its player, and each spread that it has with what the spread changes
+//   "stacks": [squares]  each stack's pieces, its player, and each stack move that it has with what the move changes
 // A position is "position" (TPS, with the draw clock as an optional fourth field) or "size" (a size's standard start,
 // default 6), then "moves", each a move in PTN in any spelling that the rules part reads (tak::parse_ptn: any case, F,
 // a count of 1, the drops of one step, and the marks * ' " ! ?). A move "pass" gives the position with the other player
@@ -418,8 +418,8 @@ json boardFields(const Pos& p, double komi) {
   };
 }
 
-// Whether the action that took `before` to `after` flattened a wall: a spread whose last piece, a capstone, landed on
-// a wall. Only that move lands on a wall. A pass flattens nothing.
+// Whether the action that took `before` to `after` flattened a wall: a stack move whose last piece, a capstone, landed
+// on a wall. Only that move lands on a wall. A pass flattens nothing.
 bool flattened(const Pos& before, const Pos& after, int action) {
   return action != tak::GameRules::PASS_ACTION && tak::action_channel(action) >= 3 &&
          (before.walls & after.historyLanded[0]) != 0;
@@ -624,7 +624,7 @@ json roadsJson(const Pos& p) {
 }
 
 // "stacks": each asked square's stack, or null for an empty square: its pieces, the player on top, whether that player
-// moves now, and each spread that it has (now, or after a pass of the mover) with what it changes: the top of each
+// moves now, and each stack move that it has (now, or after a pass of the mover) with what it changes: the top of each
 // square that it touches (null for a square that it empties), the flats on top after it, whether it flattens a wall,
 // and the outcome.
 json stackJson(const Pos& p, int i, double komi) {

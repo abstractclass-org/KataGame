@@ -4,13 +4,13 @@
 //
 // - The inputs: 58 planes, all from the side of the player to move (the mover): the top pieces, the pieces below them
 //   to depth 13, each player's count of pieces deeper as thermometer planes (1, 2, 4 and 8 or more), each road group's
-//   edges, the empty squares that complete a road, and for each of the last 5 moves the square that a spread left and
-//   the squares where pieces landed. 14 global inputs: the reserves, the board's side, the komi, the flat margin, the
-//   seat, the opening and the draw clock. Inputs version 14 adds KataGo's 2 playout inputs and AZdb's latent.
+//   edges, the empty squares that complete a road, and for each of the last 5 moves the square that a stack move left
+//   and the squares where pieces landed. 14 global inputs: the reserves, the board's side, the komi, the flat margin,
+//   the seat, the opening and the draw clock. Inputs version 14 adds KataGo's 2 playout inputs and AZdb's latent.
 // - The policy: one action is one whole move, CHANNELS a square (gamerules.h). A smaller board is in the corner of the
 //   network's board, and an action keeps its number there.
-// - The symmetries: all 8. A square moves as a pixel of the board, and the directions of the spreads and of the edge
-//   planes move with it (sym_direction).
+// - The symmetries: all 8. A square moves as a pixel of the board, and the directions of the stack moves and of the
+//   edge planes move with it (sym_direction).
 // - The training targets: those of one ending (C0, C4), the captures (C1, C5-6) and the top owners ahead (C2-3). A draw
 //   is a class of its own, and the endings have 6 classes.
 //
@@ -65,7 +65,8 @@ struct GameEncoding {
   static constexpr int COUNT_PLANE = 30;      // + 4 * side + step: that player has 2^step pieces or more deeper
   static constexpr int EDGE_PLANE = 38;       // + 4 * side + direction: the square's road group touches that edge
   static constexpr int COMPLETES_PLANE = 46;  // + side: a flat on this empty square completes that player's road
-  // + 2 * move: the square that a spread left. + 2 * move + 1: the squares where pieces landed (a placement's square).
+  // + 2 * move: the square that a stack move left. + 2 * move + 1: the squares where pieces landed (a placement's
+  // square).
   static constexpr int HISTORY_PLANE = 48, NUM_HISTORY_PLANES = 2 * HISTORY;
   static constexpr int NUM_SPATIAL_INPUTS = 58;
   static_assert(BELOW_PLANE == TOP_PLANE + 6 && COUNT_PLANE == BELOW_PLANE + 2 * (TOP_DEPTHS - 1) &&
@@ -191,7 +192,8 @@ struct GameEncoding {
     }
     return s;
   }
-  // A placement's image is its square's. A spread's is its square's with its direction's, and the drop pattern stays.
+  // A placement's image is its square's. A stack move's is its square's with its direction's, and the drop pattern
+  // stays.
   struct SymActionMap {
     int symmetry, size;
     SymActionMap(const Position& p, int sym) : symmetry(sym), size(p.size) {}
@@ -206,7 +208,7 @@ struct GameEncoding {
   };
 
   // The training targets, in the view of the row's mover (+1 the mover's, -1 the opponent's). A move captures a square
-  // when it drops pieces on it and the square's top passes from one player to the other. A spread also uncovers the
+  // when it drops pieces on it and the square's top passes from one player to the other. A stack move also uncovers the
   // square that it leaves, whose top can pass to the other player: that is no capture.
   // - C0, in a game that the flat count ended: the flats on top at the end, 0 elsewhere. They sum to the flat margin
   //   without komi.
@@ -231,7 +233,7 @@ struct GameEncoding {
     uint64_t taken = 0;
     for(uint64_t m = before.owner[owner] & after.owner[1 - owner]; m; m &= m - 1) {
       const int i = __builtin_ctzll(m);
-      if(after.height[i] > before.height[i])  // a drop: the square that a spread leaves gets lower
+      if(after.height[i] > before.height[i])  // a drop: the square that a stack move leaves gets lower
         taken |= bit(i);
     }
     return taken;

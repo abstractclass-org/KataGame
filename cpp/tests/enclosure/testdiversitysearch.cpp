@@ -39,7 +39,7 @@
 //   - the statistics of a node that several paths reach (abscls-shfz.11): the search keeps the reward of the path that
 //     created the node, so it counts the nodes whose statistics another path gives differently, and prints by how much
 //     the statistics and the rewards differ. A game's statistic can read what its position's hash leaves out (Tak's
-//     share of spreads reads the move number). These nodes need no transposition around a reply: in Tak, paths of
+//     share of stack moves reads the move number). These nodes need no transposition around a reply: in Tak, paths of
 //     other lengths reach them, or paths that differ before the history's reach.
 //   - AZdb's team (abscls-hqyw.15, SearchParams::diversityTeam = value): the team's member is the member whose network
 //     gives the player to move the highest value at the root, its search is that member's search, the members' values
@@ -688,8 +688,8 @@ static void countTransposed(
   counts.searches++;
 }
 
-//In Tak, a position R where the player to move has a placement m, and each player has a spread of one piece by one
-//square that the next move of theirs takes back, so that m reaches one node after the 4 spreads and without them. A
+//In Tak, a position R where the player to move has a placement m, and each player has a stack move of one piece by one
+//square that the next move of theirs takes back, so that m reaches one node after the 4 stack moves and without them. A
 //search that may play only these moves, and the counts of its nodes. False when the game has no such position.
 static bool constructedTransposition(
   NNEvaluator* nnEval, Logger& logger, const vector<Position>& game, int member, double lambda,
@@ -697,7 +697,7 @@ static bool constructedTransposition(
 ) {
   const string forth = "+-><", back = "-+<>";
   auto textOf = [](const Position& p, Loc loc) { return Location::toString(loc, p.board); };
-  //The spreads of one piece by one square, such as c3>, and the move of p that the text names, if any.
+  //The stack moves of one piece by one square, such as c3>, and the move of p that the text names, if any.
   auto steps = [&](const Position& p) {
     vector<Loc> legal, out;
     p.board.getLegalMoveLocs(legal);
@@ -762,7 +762,7 @@ static bool constructedTransposition(
                 const double r2 = wP * rewardFor(*state, member, n2, R.pla());
                 check(near(child.node->diversityReward, r1) || near(child.node->diversityReward, r2),
                       "the constructed transposition: the node's constant is a path's reward");
-                printf("the constructed transposition: at action %d, %s after 0 and after 4 spreads: the rewards "
+                printf("the constructed transposition: at action %d, %s after 0 and after 4 stack moves: the rewards "
                        "times w are %.6f and %.6f, the node's constant is %.6f\n", (int)i, textOf(R, m).c_str(), r1,
                        r2, child.node->diversityReward);
               }

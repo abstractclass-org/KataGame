@@ -8,7 +8,7 @@
 // game without a winner, half a win. The test game endings (tests/games/endings, -DGAME=endings) has both members and
 // every kind of ending. There the test computes each end from the board's pieces alone (expectedEnd). Tak has both too,
 // on two sizes of board, and the test computes its ends and targets from the text of its positions and of its moves
-// (tpsboard.h). Half of its random games prefer spreads, so that they reach the 50-ply rule.
+// (tpsboard.h). Half of its random games prefer stack moves, so that they reach the 50-ply rule.
 //
 // 1. The history (BoardHistory) at the end of random games, at several komis: the winner, the final score, isScored,
 //    isNoResult, the kind of ending and the SGF record's result and kind of ending (EN, Tak's alone), also after a
@@ -220,7 +220,7 @@ static bool sameEnd(const BoardHistory& a, const BoardHistory& b) {
     a.rulesEnd.result == b.rulesEnd.result;
 }
 
-//A random legal move of the position. With spreads, in Tak, a random spread in 9 of 10 positions that have one.
+//A random legal move of the position. With `spreads`, in Tak, a random stack move in 9 of 10 positions that have one.
 static Loc randomMove(const Board& board, Rand& rand, bool spreads = false) {
   static vector<int> legal;
   GameRules::legal_actions(board.pos, legal);

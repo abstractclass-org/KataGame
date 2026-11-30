@@ -46,7 +46,7 @@ inline std::vector<Group> groups(const Position& p, int who) {
 }
 
 // The fewest placements that make the player's road, on the board as it is: a path of the player's road pieces and
-// empty squares between two opposite edges, each empty square one placement. Spreads, the opponent's moves and the
+// empty squares between two opposite edges, each empty square one placement. Stack moves, the opponent's moves and the
 // reserve play no part. `count` is -1 when no such path exists (the opponent's pieces and the walls cut every one),
 // 0 when the road is complete. `squares` is one such path's empty squares: of the paths of the fewest placements, the one that a
 // search from the first rank's and the first file's squares, in the order of the squares, finds first.

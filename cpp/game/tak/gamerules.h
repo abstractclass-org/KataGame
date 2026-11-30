@@ -4,12 +4,12 @@
 // 2.1). Tak is James Ernest's and Patrick Rothfuss's game: this code plays its rules for AI and analysis.
 //
 // - The pieces a player: 3x3 10 stones, 4x4 15, 5x5 21 and 1 capstone, 6x6 30 and 1, 7x7 40 and 2, 8x8 50 and 2.
-// - A turn places a flat, a wall or a capstone on an empty square, or spreads a stack that the player tops. No pass.
+// - A turn places a flat, a wall or a capstone on an empty square, or moves a stack that the player tops. No pass.
 // - The opening (the setting opening, SETTINGS): plies 1 and 2 each place one flat of the opponent's colour (swap).
 //   Under "double black stack" (playtak's Opening.java, commit 5384347b), ply 1 places two of Black's flats as one
 //   stack, both from Black's reserve.
-// - A spread carries at most the board's side. A capstone that moves alone as the last step of a spread flattens a
-//   wall of either colour. Nothing else covers a wall or a capstone.
+// - A stack move carries at most the board's side. A capstone that moves alone as the last step of a stack move
+//   flattens a wall of either colour. Nothing else covers a wall or a capstone.
 // - A road (flats and capstones on top that join opposite edges) wins, also a road for the opponent only. A double
 //   road wins for the mover. Then a full board, or a player with no stones and no capstones left, ends the game by
 //   the flat count: only flats on top count. Then playtak's 50-ply rule: a draw after 50 plies with no placement and
@@ -25,10 +25,10 @@
 //
 // An action is one whole move, numbered on the largest board (MAX_LEN): (y * MAX_LEN + x) * CHANNELS + channel
 // (games/tak/docs/design/03-moves-and-policy.md). Channels 0, 1 and 2 place a flat, a wall and a capstone on the
-// square (channel 0 also places the opponent's flat in the opening). Channel 3 + 4 * pattern + direction spreads the
+// square (channel 0 also places the opponent's flat in the opening). Channel 3 + 4 * pattern + direction moves the
 // square's stack: the directions are PTN's +, -, > and < (0 to 3), and a pattern of a pickup of k pieces is
 // 2^(k-1) - 1 + code, where bit i - 1 of the (k-1)-bit code is 1 when a step ends after the i-th piece dropped (the
-// first piece dropped is the lowest piece carried). A flattening is a spread whose last step is the capstone alone.
+// first piece dropped is the lowest piece carried). A flattening is a stack move whose last step is the capstone alone.
 //
 // TAK_MAX_BOARD_LEN sets the largest board. A build of katago takes it from its network's board: CMake reads
 // MAX_BOARD_LEN of the trainer's module (python/katago/train/games/tak.py), 6 for the first network (255 channels and
@@ -36,9 +36,9 @@
 // size.
 //
 // Beyond the rules, a position keeps the squares of each of its last HISTORY moves, for the network's history planes:
-// the square that a spread left, and the squares where pieces landed (a placement's square counts as landed). No rule
-// reads them, the one-line position leaves them out, and hash does too (gameencoding.h, input_hash). The state's text
-// (state_text) holds them, for RGSC's restarts.
+// the square that a stack move left, and the squares where pieces landed (a placement's square counts as landed). No
+// rule reads them, the one-line position leaves them out, and hash does too (gameencoding.h, input_hash). The state's
+// text (state_text) holds them, for RGSC's restarts.
 
 #include <array>
 #include <cctype>
@@ -100,7 +100,7 @@ inline int action_point(int action) { return action / CHANNELS; }
 inline int action_channel(int action) { return action % CHANNELS; }
 inline int place_action(int i, int kind) { return i * CHANNELS + kind; }
 inline int spread_action(int i, int direction, int pattern) { return i * CHANNELS + 3 + 4 * pattern + direction; }
-// A spread's channel (3 or more): its pattern and its direction.
+// A stack move's channel (3 or more): its pattern and its direction.
 inline int channel_pattern(int channel) { return (channel - 3) / 4; }
 inline int channel_direction(int channel) { return (channel - 3) % 4; }
 
@@ -158,9 +158,9 @@ struct Position {
   int32_t drawClock = 0;  // the plies since the last placement or flattening
   int8_t end = ONGOING;
   int8_t roadWinner = -1;  // the player whose road ended the game
-  // The squares of each of the last moves, the newest first: the square that a spread left (0 for a placement), and
-  // the squares where pieces landed (a placement's square, or each square that a spread dropped on). 0 where the game
-  // has no such move, or where a parsed position does not say.
+  // The squares of each of the last moves, the newest first: the square that a stack move left (0 for a placement), and
+  // the squares where pieces landed (a placement's square, or each square that a stack move dropped on). 0 where the
+  // game has no such move, or where a parsed position does not say.
   uint64_t historyLeft[HISTORY] = {};
   uint64_t historyLanded[HISTORY] = {};
 };
@@ -282,8 +282,8 @@ inline int result_with_komi(const Position& p, int halfKomi) {
   return margin > 0 ? 1 : margin < 0 ? -1 : 0;
 }
 
-// The open run of a spread from square i in the direction: the squares that the spread can drop on (empty or topped
-// by a flat) before the edge, a wall or a capstone, and whether a wall ends it.
+// The open run of a stack move from square i in the direction: the squares that the stack move can drop on (empty or
+// topped by a flat) before the edge, a wall or a capstone, and whether a wall ends it.
 inline int open_run(const Position& p, int i, int direction, bool& wallAfter) {
   int x = i % MAX_LEN + DX[direction], y = i / MAX_LEN + DY[direction], run = 0;
   wallAfter = false;
@@ -302,8 +302,8 @@ inline int open_run(const Position& p, int i, int direction, bool& wallAfter) {
   return run;
 }
 
-// Whether a spread of the pattern fits the run: each step on the open run, or the last step a lone capstone onto the
-// wall that ends it.
+// Whether a stack move of the pattern fits the run: each step on the open run, or the last step a lone capstone onto
+// the wall that ends it.
 inline bool spread_fits(int pattern, int run, bool wallAfter, bool capstone) {
   const int steps = pattern_steps(pattern);
   return steps <= run || (capstone && wallAfter && steps == run + 1 && pattern_last_one(pattern));
@@ -350,7 +350,7 @@ inline bool parse_ptn(const std::string& text, int& action, bool& flattens, std:
   if(at < s.size() && std::isdigit((unsigned char)s[at])) {
     count = s[at++] - '0';
     if(count == 0)
-      return fail("a spread carries at least one piece");
+      return fail("a stack move carries at least one piece");
   } else if(s.size() >= 2 && std::isalpha((unsigned char)s[1])) {
     const char k = char(std::toupper((unsigned char)s[0]));
     if(k != 'F' && k != 'S' && k != 'C')
@@ -368,9 +368,9 @@ inline bool parse_ptn(const std::string& text, int& action, bool& flattens, std:
   at += 2;
   if(at == s.size()) {
     if(count > 0)
-      return fail("a spread has a direction: +, -, > or <");
+      return fail("a stack move has a direction: +, -, > or <");
     if(flattens)
-      return fail("only a spread flattens a wall");
+      return fail("only a stack move flattens a wall");
     action = place_action(i, kind < 0 ? FLAT : kind);
     return true;
   }
@@ -378,13 +378,13 @@ inline bool parse_ptn(const std::string& text, int& action, bool& flattens, std:
     return fail("a placement ends with its square");
   const char* d = std::char_traits<char>::find(DIRECTIONS, 4, s[at]);
   if(!d)
-    return fail("a spread's direction is +, -, > or <");
+    return fail("a stack move's direction is +, -, > or <");
   const int direction = int(d - DIRECTIONS);
   at++;
   if(count == 0)
     count = 1;
   if(count > MAX_LEN)
-    return fail("a spread carries at most " + std::to_string(MAX_LEN) + " pieces");
+    return fail("a stack move carries at most " + std::to_string(MAX_LEN) + " pieces");
   std::vector<int> drops;
   for(; at < s.size(); at++) {
     if(!std::isdigit((unsigned char)s[at]) || s[at] == '0')
@@ -596,8 +596,8 @@ struct GameRules {
       }
   }
 
-  // A move in PTN: c3, Sb3, Cc4, then a spread's count (left out when 1), square, direction and drops (left out when
-  // one step drops them all), as 3c3>12. A flattening has no mark (the action does not know the position).
+  // A move in PTN: c3, Sb3, Cc4, then a stack move's count (left out when 1), square, direction and drops (left out
+  // when one step drops them all), as 3c3>12. A flattening has no mark (the action does not know the position).
   static std::string action_text(int action) {
     if(action == PASS_ACTION)
       return "pass";
@@ -865,9 +865,9 @@ struct GameRules {
 
   // The whole state that the network reads (RGSC's exact restarts): the one-line position, whose move number also gives
   // the opening's plies, then the squares of each of the last moves (the history), the newest first. Commas separate
-  // the moves. A placement is its square, a spread the square that it left, a colon and the squares where pieces landed
-  // from a1 along the ranks, and - is no move: "... 2 4 0 c3,a1:b1c1,b2,-,-". The opening's kind is a setting of the
-  // process, as in the one-line position.
+  // the moves. A placement is its square, a stack move the square that it left, a colon and the squares where pieces
+  // landed from a1 along the ranks, and - is no move: "... 2 4 0 c3,a1:b1c1,b2,-,-". The opening's kind is a setting of
+  // the process, as in the one-line position.
   static std::string state_text(const Position& p) {
     std::string s = position_text(p) + ' ';
     for(int h = 0; h < HISTORY; h++) {
@@ -882,7 +882,7 @@ struct GameRules {
     }
     return s;
   }
-  // Reads the state back. A move's squares are on the board: a placement's one square, or a spread's square and the
+  // Reads the state back. A move's squares are on the board: a placement's one square, or a stack move's square and the
   // others, each once and in their order, so that one state has one text.
   static bool parse_state(const std::string& text, Position& p, std::string& why) {
     const size_t space = text.rfind(' ');
@@ -913,7 +913,7 @@ struct GameRules {
       const std::string landed = spread ? m.substr(colon + 1) : m;
       const bool oneSquare = (spread ? left.size() : landed.size()) == 2;  // the square left, or a placement's square
       if(landed.empty() || landed.size() % 2 != 0 || !oneSquare) {
-        why = "\"" + m + "\" is not the squares of a move (a placement's square, or a spread's square, a colon and "
+        why = "\"" + m + "\" is not the squares of a move (a placement's square, or a stack move's square, a colon and "
               "the squares where it dropped), or -";
         return false;
       }
@@ -944,7 +944,7 @@ struct GameRules {
   // The search's local pattern hash (the subtree value bias, the pattern bonus), in KataGo's window of 5 x 5 around the
   // move's square. Each square of the window on the board is hashed with its state: empty, or its top piece by owner
   // and kind with whether the stack holds more than one piece. The top owners alone miss the walls and the capstones,
-  // which decide where a spread can go and where a road can pass, and a stack of more than one piece can spread past
+  // which decide where a stack move can go and where a road can pass, and a stack of more than one piece can move past
   // its neighbour. A square's key is of its place in the window, as KataGo's, so the same local shape has the same hash
   // anywhere on the board. The keys reach LOCAL_RADIUS, the radius of the pattern bonus's window of 9 x 9.
   static constexpr int LOCAL_WINDOW = 5;

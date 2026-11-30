@@ -17,8 +17,9 @@
 // - placements: a colour's pieces are the flat that the opponent placed for it in the opening, and at most one for each
 //   of its player's turns after the opening. The plies of the draw clock (the plies since the last placement or
 //   flattening) placed nothing, so only the turns before them count.
-// - stacks: only a spread makes a square hold more than one piece, and a spread drops on at most size - 1 squares. The
-//   spreads are the plies after the opening that placed no piece: the plies minus the pieces on the board.
+// - stacks: only a stack move makes a square hold more than one piece, and a stack move drops on at most size - 1
+//   squares. The stack moves are the plies after the opening that placed no piece: the plies minus the pieces on the
+//   board.
 // - plies: each placement or flattening resets the clock before it reaches 50. Each non-opening stone can have been
 //   placed as a wall and flattened at most once, and a wall still standing has not been flattened. Without a capstone,
 //   no flattening was possible. Allow a final 50 plies: a plain TPS does not record the clock, and its default 0
@@ -226,10 +227,10 @@ inline std::vector<Reason> check(const Counts& c) {
     const std::string count = std::to_string(c.ply) + " plies and " + plural(c.pieces(0) + c.pieces(1), "piece") +
                               " on the board";
     out.push_back({"stacks",
-                   spreads == 0 ? which + ", but no ply was a spread: each ply after the opening placed a piece (" +
+                   spreads == 0 ? which + ", but no ply was a stack move: each ply after the opening placed a piece (" +
                                     count + ")"
-                                : which + ", but the game has only " + plural(spreads, "spread") + " (" + count +
-                                    "), and a spread drops on at most " + plural(c.size - 1, "square"),
+                                : which + ", but the game has only " + plural(spreads, "stack move") + " (" + count +
+                                    "), and a stack move drops on at most " + plural(c.size - 1, "square"),
                    squares});
   }
   const int pieces = c.pieces(0) + c.pieces(1);

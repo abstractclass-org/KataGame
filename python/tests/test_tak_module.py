@@ -135,7 +135,7 @@ def test_a_move_maps_to_its_squares_and_its_directions_image_at_each_symmetry():
                     if c >= 3:
                         pattern, d = divmod(c - 3, 4)
                         dx, dy = DIRECTIONS[d]
-                        ex, ey = image(x + dx, y + dy, s)  # the first square of the spread, on the board or not
+                        ex, ey = image(x + dx, y + dy, s)  # the first square of the stack move, on the board or not
                         to = 3 + 4 * pattern + DIRECTIONS.index((ex - ix, ey - iy))
                     assert mapped[0, 0, (iy * SIDE + ix) * 255 + to] == (y * SIDE + x) * 255 + c, (s, x, y, c)
 
