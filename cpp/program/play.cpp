@@ -737,6 +737,8 @@ void GameInitializer::createGameSharedUnsynchronized(
     otherGameProps.isFork = false;
     otherGameProps.isHintFork = false;
     otherGameProps.hintLoc = hintLoc;
+    //KataGame fork (abscls-ump8): the view of the hint's action (a hint of a file of people's positions).
+    otherGameProps.hintView = hintLoc == Board::NULL_LOC ? string() : startPos.hintView;
     otherGameProps.hintTurn = (int)hist.moveHistory.size();
     otherGameProps.hintPosHash = board.pos_hash;
     otherGameProps.trainingWeight = startPos.trainingWeight;
@@ -1568,6 +1570,52 @@ static void takeTurnSearch(
     turn.rootValues = bot->getRootValuesRequireSuccess();
 }
 
+//KataGame fork (abscls-ump8): self-play's line in the log at a hint's turn (a hint position: KataGo's hintLoc), whose
+//search bot holds, with its root turnBoard (the hint's view, turn.view). The fields, key=value: the turn (the game's
+//actions before it), the hint and the move played (in the view), the root's visits, the hint's visits and those of the
+//most visited move (edge visits: the forced search gives the hint about 80% of the most visited move's weight,
+//searchexplorehelpers.cpp), the policy target's entry of the hint, its sum and its largest entry (the target that the
+//row keeps, after KataGo's policy target pruning, which reads the prior that the hint changed), and the hint's prior:
+//the network's, and the root's (with the root's noise and the hint's 2%, searchhelpers.cpp).
+static string hintTurnText(
+  const Search* bot, Loc hint, Loc move, const TurnSearch& turn, const Board& turnBoard, size_t turnIdx
+) {
+  int64_t hintVisits = 0, mostVisits = 0;
+  if(bot->rootNode != NULL) {
+    ConstSearchNodeChildrenReference children = bot->rootNode->getChildren();
+    const int capacity = children.getCapacity();
+    for(int i = 0; i<capacity; i++) {
+      if(children[i].getIfAllocated() == NULL)
+        break;
+      const int64_t visits = children[i].getEdgeVisits();
+      mostVisits = std::max(mostVisits, visits);
+      if(children[i].getMoveLoc() == hint)
+        hintVisits = visits;
+    }
+  }
+  int64_t hintTarget = 0, sumTarget = 0, mostTarget = 0;
+  if(turn.targets.policyTarget != NULL) {
+    for(const PolicyTargetMove& m : *turn.targets.policyTarget) {
+      sumTarget += m.policyTarget;
+      mostTarget = std::max(mostTarget, (int64_t)m.policyTarget);
+      if(m.loc == hint)
+        hintTarget = m.policyTarget;
+    }
+  }
+  double prior = -1.0, rootPrior = -1.0;
+  if(turn.rootOutput != NULL) {
+    const int pos = bot->getPos(hint);
+    prior = turn.rootOutput->policy()[pos];
+    rootPrior = turn.rootOutput->getPolicyProbsMaybeNoised()[pos];
+  }
+  return "Hint turn: turn=" + Global::uint64ToString(turnIdx) + " hint=" + Location::toString(hint, turnBoard) +
+    " view=" + (turn.view.empty() ? string("-") : turn.view) + " move=" + Location::toString(move, turnBoard) +
+    " rootVisits=" + Global::int64ToString(bot->getRootVisits()) + " hintVisits=" + Global::int64ToString(hintVisits) +
+    " mostVisits=" + Global::int64ToString(mostVisits) + " hintTarget=" + Global::int64ToString(hintTarget) +
+    " sumTarget=" + Global::int64ToString(sumTarget) + " mostTarget=" + Global::int64ToString(mostTarget) +
+    " prior=" + Global::strprintf("%.6f", prior) + " rootPrior=" + Global::strprintf("%.6f", rootPrior);
+}
+
 //KataGame fork (abscls-il4e.11): the views in which self-play's search of the root's views (PlaySettings::rootViews)
 //searches board, a position in the rules' view: its cover, or none for the usual search (the setting off, or a cover of
 //the rules' view alone).
@@ -2353,7 +2401,14 @@ FinishedGameData* Play::runGame(
     //that gave the move (turn): its view (turn.view, the view of the move, of the turn's policy target and of its row)
     //and its root (viewBoard), from the bots' history (searchHist). treeKept: whether toMoveBot holds its tree.
     const BoardHistory& searchHist = botHistRestarted ? botHist : hist;
-    const vector<string> views = searchedViews(playSettings, board);
+    //KataGame fork (abscls-ump8): the hint's turn (a hint position, limits.hintLoc) searches its root in the hint's
+    //view alone, with the hint's limits, as KataGo searches a hint once: the rules' view, as the usual search, or the
+    //view of the hint's action (OtherGameProperties::hintView), which only the search of the root's views can play.
+    const bool hintTurn = limits.hintLoc != Board::NULL_LOC;
+    if(hintTurn && !otherGameProps.hintView.empty() && !playSettings.rootViews)
+      throw StringError("a hint in a view of its own needs self-play's search of the root's views (rootViews)");
+    const vector<string> views = !hintTurn ? searchedViews(playSettings, board)
+      : otherGameProps.hintView.empty() ? vector<string>() : vector<string>{otherGameProps.hintView};
     const bool viewsSearch = !views.empty();
     TurnSearch turn;
     std::unique_ptr<Board> viewBoard;
@@ -2411,6 +2466,10 @@ FinishedGameData* Play::runGame(
       if(!viewsSearch)
         takeTurnSearch(
           turn, toMoveBot, board, searchHist, pla, loc, playSettings, false, locsBuf, playSelectionValuesBuf);
+      //KataGame fork (abscls-ump8): the hint's turn in the log (hintTurnText). Its search is the turn's, and the bot
+      //holds its tree (one view).
+      if(hintTurn)
+        logger.write(hintTurnText(toMoveBot, otherGameProps.hintLoc, loc, turn, turnBoard, hist.moveHistory.size()));
       SearchTargetsThisTurn& targets = turn.targets;
       gameData->whiteValueTargetsByTurn.push_back(targets.whiteValueTargets);
       gameData->whiteQValueTargetsByTurn.push_back(targets.whiteQValueTargets);

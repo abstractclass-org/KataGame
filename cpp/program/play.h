@@ -63,6 +63,9 @@ struct OtherGameProperties {
   int hintTurn = -1;
   Hash128 hintPosHash;
   Loc hintLoc = Board::NULL_LOC;
+  //KataGame fork (abscls-ump8): the view in which hintLoc names its action, "" for the rules' view
+  //(Sgf::PositionSample::hintView). The hint's turn searches its root in this view alone.
+  std::string hintView;
 
   double trainingWeight = 1.0;
 

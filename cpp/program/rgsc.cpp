@@ -171,6 +171,7 @@ Rgsc::Entry Rgsc::playedEntry(
 
 bool Rgsc::startOf(const Entry& entry, int xSize, int ySize, Sgf::PositionSample& start, string& why) {
   start.hintLoc = Board::NULL_LOC;
+  start.hintView.clear();
   start.weight = 1.0;
   start.trainingWeight = 1.0;
   start.exactStart = true;

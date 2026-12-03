@@ -457,6 +457,18 @@ int MainCmds::selfplay(const vector<string>& args) {
                  "one with probability " + Global::doubleToString(humanSettings.prob) +
                  (rgscBuffer != NULL ? ", and RGSC's restarts draw from the other games" : ""));
   }
+  //KataGame fork (abscls-ump8): the file of hint positions (program/humanstarts.h), checked the same way. A share
+  //hintStartProb of all games starts from it.
+  HumanStarts::Starts* hintStarts = NULL;
+  std::atomic<int64_t> numHintStarts(0);
+  if(humanSettings.hintsEnabled()) {
+    hintStarts = new HumanStarts::Starts(true);
+    hintStarts->load(humanSettings.hintFile);
+    logger.write("Hint starts: " + hintStarts->summary() + " from " + humanSettings.hintFile + "; a game starts from "
+                 "one with probability " + Global::doubleToString(humanSettings.hintProb) + ", drawn by its weight" +
+                 (rgscBuffer != NULL ? ", and RGSC's restarts draw from the other games" : ""));
+  }
+  const bool rootViews = playSettings.rootViews;
   //KataGame fork (2026-10-29): AZdb's league, shared by the game threads, kept across runs in its file, and the log of
   //its games.
   AZdb::League<GameEncoding>* azdbLeague = NULL;
@@ -608,6 +620,9 @@ int MainCmds::selfplay(const vector<string>& args) {
     humanStarts,
     &humanSettings,
     &numHumanStarts,
+    hintStarts,
+    &numHintStarts,
+    rootViews,
     azdbLeague,
     &azdbSettings,
     &azdbGamesLog,
@@ -676,7 +691,12 @@ int MainCmds::selfplay(const vector<string>& args) {
         //rgscStart) with the source SOURCE_HUMAN: no fork, no RGSC restart and no RGSC candidate. So with RGSC's
         //rgscStartProb r and humanStartProb h, h of the games start from the file, (1 - h) r restart from RGSC's
         //buffer, and (1 - h)(1 - r) start from the normal start. Without the file, no number is drawn here.
-        if(humanStarts != NULL && thisLoopSeedRand.nextBool(humanSettings.prob)) {
+        //KataGame fork (abscls-ump8): with the file of hint positions too, its share k: one draw u of [0, 1) gives the
+        //file of starts below h and the file of hints below h + k (Rand::nextBool(h) is the draw u < h, so the starts'
+        //draws are as before). Then h + k of the games start from the files, and (1 - h - k) r from RGSC's buffer. A
+        //hint start is a start from people's positions (SOURCE_HUMAN) with its hint (Sgf::PositionSample::hintLoc).
+        const double startDraw = humanStarts != NULL || hintStarts != NULL ? thisLoopSeedRand.nextDouble() : 1.0;
+        if(humanStarts != NULL && startDraw < humanSettings.prob) {
           string why;
           if(humanStarts->draw(thisLoopSeedRand, maxBoardXSizeUsed, maxBoardYSizeUsed, rgscEntry, rgscStart, why)) {
             rgscSource = Rgsc::SOURCE_HUMAN;
@@ -685,6 +705,17 @@ int MainCmds::selfplay(const vector<string>& args) {
           else
             logger.write("Human starts: a state did not come back at its start, so the game draws its start as "
                          "without the file (RGSC's restart or the normal start): " + why);
+        }
+        else if(hintStarts != NULL && startDraw < humanSettings.prob + humanSettings.hintProb) {
+          string why;
+          if(hintStarts->draw(
+               thisLoopSeedRand, maxBoardXSizeUsed, maxBoardYSizeUsed, rgscEntry, rgscStart, why, rootViews)) {
+            rgscSource = Rgsc::SOURCE_HUMAN;
+            numHintStarts.fetch_add(1, std::memory_order_relaxed);
+          }
+          else
+            logger.write("Hint starts: a hint did not come back at its start, so the game draws its start as without "
+                         "the file (RGSC's restart or the normal start): " + why);
         }
         if(rgscSource == Rgsc::SOURCE_NONE && rgscBuffer != NULL) {
           if(rgscBuffer->maybeSample(thisLoopSeedRand, rgscEntry))
@@ -868,6 +899,12 @@ int MainCmds::selfplay(const vector<string>& args) {
     logger.write("Human starts: " + Global::int64ToString(numHumanStarts.load(std::memory_order_relaxed)) +
                  " games started from the file");
     delete humanStarts;
+  }
+  if(hintStarts != NULL) {
+    logger.write("Hint starts: " + Global::int64ToString(numHintStarts.load(std::memory_order_relaxed)) + " of " +
+                 Global::int64ToString(std::min(numGamesStarted.load(), maxGamesTotal)) +
+                 " games started from the file");
+    delete hintStarts;
   }
 
   //Enclosure fork (owner, 2026-10-04): RGSC's buffer, kept for the next run.

@@ -131,6 +131,9 @@ struct Sgf {
     float komi = 0.0f;
     Player playoutDoublingAdvantagePla = C_EMPTY;
     double playoutDoublingAdvantage = 0.0;
+    //KataGame fork (abscls-ump8): the view in which hintLoc names its action (GameInterface::setView), "" for the
+    //rules' view: a hint from a file of people's positions (program/humanstarts.h). Not part of the JSON form.
+    std::string hintView;
 
     static std::string toJsonLine(const PositionSample& sample);
     static PositionSample ofJsonLine(const std::string& s);
