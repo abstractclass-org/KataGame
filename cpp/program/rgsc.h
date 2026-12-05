@@ -82,9 +82,10 @@ namespace Rgsc {
     //the paper and the authors' code have none. 0, the default, is the paper's rule: a state stays however often it is
     //drawn, until a better candidate replaces it as the lowest. With K > 0 a state leaves the buffer at its K-th draw,
     //which still gives it: its game is written, without the EMA update, as for any state that left. A loaded state
-    //with K draws or more leaves at its next draw. The paper expects training to lower a high regret (its §4.5). A
-    //regret that it cannot lower (Blueprints: a winning move outside the view of the search's inner nodes, a few
-    //actions before the end) would keep the state on top, and at tau 0.1 it would take nearly every draw.
+    //with K draws or more leaves at its next draw. A state that left may come back with no draws, as a candidate of a
+    //game from the normal start (a restart offers none). The paper expects training to lower a high regret (its
+    //§4.5). A regret that it cannot lower (Blueprints: a winning move outside the view of the search's inner nodes, a
+    //few actions before the end) would keep the state on top, and at tau 0.1 it would take nearly every draw.
     int64_t maxDraws = 0;
     //A buffer that draws only when it holds bufferSize states (the swing buffer).
     bool sampleOnlyWhenFull = false;
@@ -210,8 +211,9 @@ namespace Rgsc {
     //A one-line summary for the log: states and their regrets and origins, and this run's counts (restarts drawn,
     //written after their state left the buffer, and dropped; candidates offered and taken; sample attempts while
     //the buffer was empty, or not yet full; entries rejected at the load and at a restart, and collisions of keys;
-    //games at the move cap, and the states that left for one; with a cap of draws, the states that left at it), and
-    //this run's regret targets by kind of action (addRegrets).
+    //games at the move cap, and the states that left for one; with a cap of draws, the states that left at it, whose
+    //last restarts count as written after their state left), and this run's regret targets by kind of action
+    //(addRegrets).
     std::string summary() const;
     void countDroppedRestart();
     void countRestartStateGone();

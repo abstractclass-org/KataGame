@@ -361,9 +361,8 @@ void Rgsc::Buffer::drawLocked(Rand& rand, Entry& out) {
   entries[chosen].sampleCount += 1;
   out = entries[chosen];
   //KataGame fork (abscls-4821): the cap of draws. The draw gives the state, and the state leaves the buffer.
-  if(settings.maxDraws > 0 && entries[chosen].sampleCount >= settings.maxDraws) {
-    keys.erase(entries[chosen].key);
-    entries.erase(entries.begin() + chosen);
+  if(settings.maxDraws > 0 && out.sampleCount >= settings.maxDraws) {
+    removeLocked(out.key);
     statesAtDrawCap++;
   }
 }
