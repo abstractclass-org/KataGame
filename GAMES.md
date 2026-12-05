@@ -1159,7 +1159,8 @@ moves. There it also reads every position of its random games, and each position
 search and in self-play), with a reader of the text alone: an engine that ends a game too early or too late fails. A
 self-play game from a late start that its rules end before its move cap is an ended game there.
 `testrgsc` checks RGSC's outcome alone (`Rgsc::gameOutcome`), and that a restart's state leaves the buffer at the move
-cap.
+cap. It also checks the cap of each state's draws (`rgscMaxDraws`): none by default, and with K a state leaves at its
+K-th draw.
 
 **Komi:** `testkomi` runs on a build of any game, with a self-play config as an optional argument. It plays a random
 game to its end and checks the history's result at komis of both signs, at 0, and at the komis that decide the game

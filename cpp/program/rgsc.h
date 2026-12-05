@@ -32,6 +32,9 @@
 //that context: no new komi and no asymmetric playouts are drawn. An entry whose state does not come back with its key
 //is rejected. A game without a state's text (Enclosure) keeps the moves from the empty board and their unordered key
 //(keyOf), as before. The engine repository's games/blueprints/README.md, "RGSC".
+//
+//KataGame fork (abscls-4821): a cap of each state's draws (Settings::maxDraws, rgscMaxDraws; not published, a named
+//departure, off by default). The engine repository's games/enclosure/docs/design/11-rgsc.md.
 
 #include <atomic>
 #include <mutex>
@@ -75,6 +78,14 @@ namespace Rgsc {
     double temperature = 0.1;
     double emaAlpha = 0.5;
     int64_t warmupGames = 1000;
+    //KataGame fork (abscls-4821): rgscMaxDraws, a cap of each state's draws (Entry::sampleCount), a named departure:
+    //the paper and the authors' code have none. 0, the default, is the paper's rule: a state stays however often it is
+    //drawn, until a better candidate replaces it as the lowest. With K > 0 a state leaves the buffer at its K-th draw,
+    //which still gives it: its game is written, without the EMA update, as for any state that left. A loaded state
+    //with K draws or more leaves at its next draw. The paper expects training to lower a high regret (its §4.5). A
+    //regret that it cannot lower (Blueprints: a winning move outside the view of the search's inner nodes, a few
+    //actions before the end) would keep the state on top, and at tau 0.1 it would take nearly every draw.
+    int64_t maxDraws = 0;
     //A buffer that draws only when it holds bufferSize states (the swing buffer).
     bool sampleOnlyWhenFull = false;
     //The swing source (2026-10-11). Its targets are written whenever RGSC is on and swingScale > 0 (0: no swing
@@ -171,6 +182,7 @@ namespace Rgsc {
     //With probability startProb (and a non-empty buffer), draws a start state; false otherwise.
     bool maybeSample(Rand& rand, Entry& out);
     //Draws a start state by the paper's rule; false if the buffer is empty (or not full, with sampleOnlyWhenFull).
+    //A state that reaches the cap of draws (Settings::maxDraws) with this draw leaves the buffer.
     bool sample(Rand& rand, Entry& out);
     bool contains(uint64_t key) const;
     //The lowest regret in a full buffer, else 0: the floor for a tree candidate's estimated regret.
@@ -198,8 +210,8 @@ namespace Rgsc {
     //A one-line summary for the log: states and their regrets and origins, and this run's counts (restarts drawn,
     //written after their state left the buffer, and dropped; candidates offered and taken; sample attempts while
     //the buffer was empty, or not yet full; entries rejected at the load and at a restart, and collisions of keys;
-    //games at the move cap, and the states that left for one), and this run's regret targets by kind of action
-    //(addRegrets).
+    //games at the move cap, and the states that left for one; with a cap of draws, the states that left at it), and
+    //this run's regret targets by kind of action (addRegrets).
     std::string summary() const;
     void countDroppedRestart();
     void countRestartStateGone();
@@ -227,6 +239,7 @@ namespace Rgsc {
     int64_t keyCollisions = 0;
     int64_t gamesAtCap = 0;
     int64_t statesDroppedAtCap = 0;
+    int64_t statesAtDrawCap = 0;  //the states that left at the cap of draws (Settings::maxDraws)
     //Regret targets by kind of action: a move of one action, a move's first action, a later action.
     int64_t regretCount[3] = {0, 0, 0};
     double regretSum[3] = {0.0, 0.0, 0.0};

@@ -3,9 +3,10 @@
 //   testrgsc SCRATCH_DIR
 //
 // Eq. 2 on a short game; a game's outcome; the position key's order independence; the buffer's fill,
-// replace-the-lowest, skip-known and EMA rules, and a restart's state that leaves at the move cap; the floor for tree
-// candidates; sampling frequencies against the paper's R^(1/tau) / sum; the start probability; and the save/load round
-// trip (SCRATCH_DIR/rgsc_buffer.txt), with each state's origin and AZdb member and side, and older files without them.
+// replace-the-lowest, skip-known and EMA rules, and a restart's state that leaves at the move cap; the cap of a
+// state's draws (rgscMaxDraws); the floor for tree candidates; sampling frequencies against the paper's
+// R^(1/tau) / sum; the start probability; and the save/load round trip (SCRATCH_DIR/rgsc_buffer.txt), with each
+// state's origin and AZdb member and side, and older files without them.
 
 #include <cmath>
 #include <cstdio>
@@ -154,6 +155,77 @@ int main(int argc, char** argv) {
     atCap.countGameAtCap();
     check(atCap.summary().find("games at the move cap 1, states dropped for one 2") != string::npos,
           "the summary counts both");
+  }
+
+  // KataGame fork (abscls-4821): a cap of each state's draws, rgscMaxDraws (a named departure). Without the key, or
+  // with 0, the paper's rule: a state stays however often it is drawn. With K, a state leaves the buffer at its K-th
+  // draw (the draw still gives it), and a state loaded with K draws or more leaves at its next one. The other states
+  // stay. At tau 0.1 the state of regret 1 takes the draws (1 against 0.2^10 and 0.1^10).
+  {
+    auto settingsOf = [&](const string& file, const string& maxDraws) {
+      std::map<string, string> kvs = {{"rgscEnabled", "true"}, {"rgscBufferFile", string(argv[1]) + "/" + file},
+                                      {"rgscBufferSize", "3"}, {"rgscStartProb", "1.0"}};
+      if(!maxDraws.empty())
+        kvs["rgscMaxDraws"] = maxDraws;
+      ConfigParser cfg(kvs);
+      return Rgsc::Settings::load(cfg);
+    };
+    auto fill = [&](Rgsc::Buffer& b) {
+      b.offer(keyOfI(1), 1.0, movesOf(1));
+      b.offer(keyOfI(2), 0.2, movesOf(2));
+      b.offer(keyOfI(3), 0.1, movesOf(3));
+    };
+    Rand rand("testrgsc max draws");
+    Rgsc::Entry e;
+    for(const string& none : {string(""), string("0")}) {
+      Rgsc::Buffer paper(settingsOf("rgsc_paper_buffer.txt", none));
+      fill(paper);
+      int drawsOf1 = 0;
+      for(int i = 0; i < 300; i++)
+        drawsOf1 += paper.sample(rand, e) && e.key == keyOfI(1);
+      check(drawsOf1 > 290 && paper.contains(keyOfI(1)) && paper.size() == 3,
+            "rgscMaxDraws " + (none.empty() ? string("absent") : none) + ": the drawn state stays (the paper)");
+      check(paper.summary().find("draw cap") == string::npos, "no cap: the summary is as before");
+    }
+
+    Rgsc::Buffer capped(settingsOf("rgsc_capped_buffer.txt", "3"));
+    fill(capped);
+    for(int i = 0; i < 2; i++)
+      check(capped.sample(rand, e) && e.key == keyOfI(1) && e.sampleCount == i + 1, "the state of regret 1 is drawn");
+    check(capped.contains(keyOfI(1)), "a state stays before its last draw");
+    check(capped.sample(rand, e) && e.key == keyOfI(1) && e.sampleCount == 3, "its third draw still gives it");
+    check(!capped.contains(keyOfI(1)) && capped.size() == 2, "it leaves the buffer at its third draw");
+    check(capped.contains(keyOfI(2)) && capped.contains(keyOfI(3)), "the other states stay");
+    check(!capped.updateAfterRestart(keyOfI(1), 0.5), "its restart finds no state for the EMA");
+    for(int i = 0; i < 3; i++)
+      check(capped.sample(rand, e) && e.key == keyOfI(2), "then the state of regret 0.2 is drawn, 3 times");
+    check(capped.size() == 1 && capped.contains(keyOfI(3)), "it left at its third draw too");
+    check(capped.summary().find("states that left at the draw cap 2") != string::npos,
+          "the summary counts the states that left at the cap");
+    capped.offer(keyOfI(1), 1.0, movesOf(1));
+    check(capped.contains(keyOfI(1)) && capped.size() == 2, "a state that left may enter again as a new candidate");
+
+    // A state saved with more draws than the cap leaves at its next draw after the load.
+    Rgsc::Buffer before(settingsOf("rgsc_drawn_buffer.txt", ""));
+    fill(before);
+    for(int i = 0; i < 5; i++)
+      before.sample(rand, e);
+    check(e.key == keyOfI(1) && e.sampleCount == 5, "five draws of the state of regret 1, without a cap");
+    before.save();
+    Rgsc::Buffer loaded(settingsOf("rgsc_drawn_buffer.txt", "3"));
+    loaded.load();
+    check(loaded.contains(keyOfI(1)) && loaded.size() == 3, "the load keeps a state past the cap");
+    check(loaded.sample(rand, e) && e.key == keyOfI(1) && e.sampleCount == 6, "its next draw gives it");
+    check(!loaded.contains(keyOfI(1)) && loaded.size() == 2, "and it leaves at that draw");
+
+    bool refused = false;
+    try {
+      settingsOf("rgsc_negative_buffer.txt", "-1");
+    }
+    catch(const StringError&) {
+      refused = true;
+    }
+    check(refused, "rgscMaxDraws is 0 (no cap) or more");
   }
 
   // Sampling: P ~ R^(1/tau) = R^10: weights 0.5^10, 0.5^10, 0.6^10.

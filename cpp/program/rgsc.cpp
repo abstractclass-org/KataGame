@@ -29,6 +29,8 @@ Rgsc::Settings Rgsc::Settings::load(ConfigParser& cfg) {
   if(cfg.contains("rgscTemperature")) s.temperature = cfg.getDouble("rgscTemperature", 1e-3, 100.0);
   if(cfg.contains("rgscEmaAlpha")) s.emaAlpha = cfg.getDouble("rgscEmaAlpha", 0.0, 1.0);
   if(cfg.contains("rgscWarmupGames")) s.warmupGames = cfg.getInt64("rgscWarmupGames", 0, (int64_t)1 << 40);
+  //KataGame fork (abscls-4821): the cap of each state's draws, 0 for none (Settings::maxDraws).
+  if(cfg.contains("rgscMaxDraws")) s.maxDraws = cfg.getInt64("rgscMaxDraws", 0, (int64_t)1 << 40);
   //The swing source (2026-10-11).
   if(cfg.contains("rgscSwingStartProb")) s.swingStartProb = cfg.getDouble("rgscSwingStartProb", 0.0, 1.0);
   if((s.enabled && s.swingStartProb > 0) || cfg.contains("rgscSwingBufferFile"))
@@ -358,6 +360,12 @@ void Rgsc::Buffer::drawLocked(Rand& rand, Entry& out) {
   }
   entries[chosen].sampleCount += 1;
   out = entries[chosen];
+  //KataGame fork (abscls-4821): the cap of draws. The draw gives the state, and the state leaves the buffer.
+  if(settings.maxDraws > 0 && entries[chosen].sampleCount >= settings.maxDraws) {
+    keys.erase(entries[chosen].key);
+    entries.erase(entries.begin() + chosen);
+    statesAtDrawCap++;
+  }
 }
 
 bool Rgsc::Buffer::contains(uint64_t key) const {
@@ -515,8 +523,11 @@ string Rgsc::Buffer::summary() const {
   //KataGame fork (2026-10-27): the rejected entries and the collisions of keys, and the regret targets by kind of
   //action.
   out << "; rejected at the load " << rejectedAtLoad << ", at a restart " << rejectedAtRestart << "; key collisions "
-      << keyCollisions << "; games at the move cap " << gamesAtCap << ", states dropped for one " << statesDroppedAtCap
-      << "; regret targets:";
+      << keyCollisions << "; games at the move cap " << gamesAtCap << ", states dropped for one " << statesDroppedAtCap;
+  //KataGame fork (abscls-4821): only with a cap of draws, so that the line of a run without it stays as it was.
+  if(settings.maxDraws > 0)
+    out << ", states that left at the draw cap " << statesAtDrawCap << " (" << settings.maxDraws << " draws)";
+  out << "; regret targets:";
   const char* kinds[3] = {"moves of one action", "first actions of a move", "later actions"};
   for(int kind = 0; kind < 3; kind++)
     out << (kind > 0 ? "," : "") << " " << kinds[kind] << " " << regretCount[kind] << " mean "
