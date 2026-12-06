@@ -70,6 +70,7 @@ static void rgscOfferCandidate(
     const vector<int> movesPlayed = Rgsc::movesPlayedOfGame(hist, gameData.moveViews, start);
     const int atEnd = movesPlayed.back();
     candidates.treeMovesLeft = atEnd - tracker->movesPlayed();
+    candidates.movesLeftByTurn.reserve(regretByTurn.size());
     for(size_t k = 0; k < regretByTurn.size(); k++)
       candidates.movesLeftByTurn.push_back(atEnd - movesPlayed[k]);
   }

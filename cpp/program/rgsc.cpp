@@ -31,7 +31,8 @@ Rgsc::Settings Rgsc::Settings::load(ConfigParser& cfg) {
   if(cfg.contains("rgscWarmupGames")) s.warmupGames = cfg.getInt64("rgscWarmupGames", 0, (int64_t)1 << 40);
   //KataGame fork (abscls-4821): the cap of each state's draws, 0 for none (Settings::maxDraws).
   if(cfg.contains("rgscMaxDraws")) s.maxDraws = cfg.getInt64("rgscMaxDraws", 0, (int64_t)1 << 40);
-  //KataGame fork (abscls-wmf1): the moves that a candidate's game must play after it, 0 for any (Settings::minMovesLeft).
+  //KataGame fork (abscls-wmf1): the moves that a candidate's game must play after it, 0 for any
+  //(Settings::minMovesLeft).
   if(cfg.contains("rgscMinMovesLeft")) s.minMovesLeft = cfg.getInt("rgscMinMovesLeft", 0, 1000000);
   //The swing source (2026-10-11).
   if(cfg.contains("rgscSwingStartProb")) s.swingStartProb = cfg.getDouble("rgscSwingStartProb", 0.0, 1.0);
@@ -446,41 +447,34 @@ Rgsc::Choice Rgsc::Buffer::choose(const Candidates& c) {
   testAssert(c.regretByTurn.size() == n && c.keys.size() == n);
   const int minMovesLeft = settings.minMovesLeft;
   testAssert(minMovesLeft <= 0 || c.movesLeftByTurn.size() == n);
-  //The paper's choice, and with minMovesLeft the choice among the states that have the moves left. Without it they
-  //are one.
-  Choice paper, kept;
-  float paperBest = -numeric_limits<float>::infinity(), keptBest = paperBest;
-  if(c.treeFound) {
-    paper.found = true;
-    paper.regret = c.treeRegret;
-    paperBest = c.treeRanking;
-    if(minMovesLeft <= 0 || c.treeMovesLeft >= minMovesLeft) {
-      kept = paper;
-      keptBest = paperBest;
+  //The paper's order, as the authors' code (and rgscOfferCandidate before abscls-wmf1): the tree state, its ranking
+  //the bar, then each played position that ranks higher, the later first, the states in the buffer skipped. With
+  //`minLeft` > 0, a state with fewer moves left is skipped as one in the buffer is.
+  auto inOrder = [&](int minLeft) {
+    Choice best;
+    float bar = c.treeRanking;
+    if(c.treeFound && minLeft > 0 && c.treeMovesLeft < minLeft)
+      bar = -numeric_limits<float>::infinity();
+    else if(c.treeFound)
+      best = Choice{true, 0, c.treeRegret};
+    for(size_t k = n; k-- > 0; ) {
+      const size_t length = c.start + k;  //the position the move of turn k was searched in
+      const float ranking = c.rankingByTurn[k];
+      if(length == 0 || !(ranking > bar))
+        continue;
+      if(minLeft > 0 && c.movesLeftByTurn[k] < minLeft)
+        continue;
+      if(contains(c.keys[k]))
+        continue;
+      best = Choice{true, length, (double)c.regretByTurn[k]};
+      bar = ranking;
     }
-  }
-  for(size_t k = n; k-- > 0; ) {
-    const size_t length = c.start + k;  //the position the move of turn k was searched in
-    const float ranking = c.rankingByTurn[k];
-    const bool enough = minMovesLeft <= 0 || c.movesLeftByTurn[k] >= minMovesLeft;
-    const bool beatsPaper = ranking > paperBest;
-    const bool beatsKept = enough && ranking > keptBest;
-    if(length == 0 || !(beatsPaper || beatsKept))
-      continue;
-    if(contains(c.keys[k]))
-      continue;
-    const Choice here{true, length, (double)c.regretByTurn[k]};
-    if(beatsPaper) {
-      paper = here;
-      paperBest = ranking;
-    }
-    if(beatsKept) {
-      kept = here;
-      keptBest = ranking;
-    }
-  }
+    return best;
+  };
+  const Choice paper = inOrder(0);
   if(minMovesLeft <= 0)
     return paper;
+  const Choice kept = inOrder(minMovesLeft);
   //The paper's choice was passed over: it had too few moves left.
   if(paper.found && !(kept.found && kept.length == paper.length)) {
     lock_guard<std::mutex> lock(mutex);
@@ -585,7 +579,8 @@ string Rgsc::Buffer::summary() const {
   //KataGame fork (abscls-wmf1): only with a least number of moves left, so that the line of a run without it stays as
   //it was.
   if(settings.minMovesLeft > 0)
-    out << ", games whose candidate had fewer than " << settings.minMovesLeft << " moves left " << candidatesRefusedLate;
+    out << ", games whose candidate had fewer than " << settings.minMovesLeft << " moves left "
+        << candidatesRefusedLate;
   out << "; draws while empty " << drawsWhileEmpty;
   //KataGame fork (2026-10-27): the rejected entries and the collisions of keys, and the regret targets by kind of
   //action.

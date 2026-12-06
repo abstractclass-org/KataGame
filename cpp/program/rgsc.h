@@ -41,6 +41,7 @@
 //games/enclosure/docs/design/11-rgsc.md.
 
 #include <atomic>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -191,7 +192,7 @@ namespace Rgsc {
   //of the game's moves.
   struct Candidates {
     bool treeFound = false;
-    float treeRanking = 0.0f;
+    float treeRanking = -std::numeric_limits<float>::infinity();  //TreeTracker::ranking: -inf when it found none
     double treeRegret = 0.0;  //the regret value head's, at least the buffer's lowest
     int treeMovesLeft = 0;    //the game's moves after the tree state (Settings::minMovesLeft)
     size_t start = 0;

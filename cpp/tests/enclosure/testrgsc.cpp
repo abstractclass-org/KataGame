@@ -4,9 +4,10 @@
 //
 // Eq. 2 on a short game; a game's outcome; the position key's order independence; the buffer's fill,
 // replace-the-lowest, skip-known and EMA rules, and a restart's state that leaves at the move cap; the cap of a
-// state's draws (rgscMaxDraws); a game's candidate and the moves left in its game (rgscMinMovesLeft); the floor for
-// tree candidates; sampling frequencies against the paper's R^(1/tau) / sum; the start probability; and the save/load round trip (SCRATCH_DIR/rgsc_buffer.txt), with each
-// state's origin and AZdb member and side, and older files without them.
+// state's draws (rgscMaxDraws); a game's candidate and the moves left in its game (rgscMinMovesLeft), and without
+// them the choice of the paper's order as before, on random games; the floor for tree candidates; sampling
+// frequencies against the paper's R^(1/tau) / sum; the start probability; and the save/load round trip
+// (SCRATCH_DIR/rgsc_buffer.txt), with each state's origin and AZdb member and side, and older files without them.
 
 #include <cmath>
 #include <cstdio>
@@ -270,7 +271,8 @@ int main(int argc, char** argv) {
       Rgsc::Candidates treeFirst = gameOf(1);
       treeFirst.rankingByTurn[4] = 0.5f;
       const Rgsc::Choice tree = paper.choose(treeFirst);
-      check(tree.found && tree.length == 0 && near(tree.regret, 0.5, 1e-12), what + ": the late tree state (the paper)");
+      check(tree.found && tree.length == 0 && near(tree.regret, 0.5, 1e-12),
+            what + ": the late tree state (the paper)");
       check(paper.summary().find("moves left") == string::npos, what + ": the summary is as before");
     }
 
@@ -293,6 +295,86 @@ int main(int argc, char** argv) {
     check(exact.found && exact.length == 0, "with 2: a state with exactly 2 moves left is taken");
     check(late.summary().find("games whose candidate had fewer than 2 moves left 4") != string::npos,
           "the summary counts the games whose candidate was passed over");
+
+    // Random games against a copy of rgscOfferCandidate's loop before abscls-wmf1 (selfplay.cpp; tracker->found(),
+    // ranking() and the tree's regret given): rankings with ties, -inf and NaN, a start at the empty board or later, a
+    // tree state found or not with any ranking, and keys in the buffer. Without the key or with 0, Buffer::choose
+    // chooses what that loop chose: the same position (or the tree state) and regret, so the same entry. With 3 it
+    // chooses what that loop chooses when the tree state and each position with fewer than 3 moves left are skipped,
+    // and it counts the games whose choice by the paper's order it passed over.
+    {
+      auto before = [](const Rgsc::Buffer& b, bool found, float best, double treeRegret, size_t start,
+                       const vector<float>& rankingByTurn, const vector<float>& regretByTurn,
+                       const vector<uint64_t>& keys) {
+        double regret = found ? treeRegret : 0.0;
+        size_t played = 0;  //the length of the played position chosen, 0 for the tracker's state
+        for(size_t k = regretByTurn.size(); k-- > 0; ) {
+          const size_t length = start + k;  //the position the move of turn k was searched in
+          const float ranking = rankingByTurn[k];
+          if(length == 0 || !(ranking > best))
+            continue;
+          if(b.contains(keys[k]))
+            continue;
+          found = true;
+          best = ranking;
+          regret = regretByTurn[k];
+          played = length;
+        }
+        return Rgsc::Choice{found, played, regret};
+      };
+      auto same = [](const Rgsc::Choice& a, const Rgsc::Choice& b) {
+        return a.found == b.found && (!a.found || (a.length == b.length && a.regret == b.regret));
+      };
+      Rgsc::Buffer absent(settingsOf("rgsc_choose_absent.txt", "")), zero(settingsOf("rgsc_choose_zero.txt", "0"));
+      Rgsc::Buffer three(settingsOf("rgsc_choose_three.txt", "3"));
+      for(Rgsc::Buffer* b : {&absent, &zero, &three})
+        for(int i = 0; i < 10; i++)
+          b->offer(keyOfI(500 + i), 0.5, movesOf(500 + i));  //keys 500 to 509 in the buffer, 510 to 519 not
+      const float inf = numeric_limits<float>::infinity(), nan = numeric_limits<float>::quiet_NaN();
+      const float rankings[8] = {-inf, 0.1f, 0.2f, 0.3f, 0.5f, 0.5f, 0.9f, nan};
+      Rand rand("testrgsc choose");
+      int differ[2] = {0, 0}, refusedLate = 0, tookTree = 0, tookPlayed = 0, passed = 0;
+      for(int game = 0; game < 20000; game++) {
+        Rgsc::Candidates c;
+        c.treeFound = rand.nextBool(0.7);
+        c.treeRanking = rankings[rand.nextUInt(8)];
+        c.treeRegret = rand.nextDouble();
+        c.treeMovesLeft = (int)rand.nextUInt(6);
+        c.start = rand.nextUInt(3);
+        const size_t n = rand.nextUInt(13);
+        for(size_t k = 0; k < n; k++) {
+          c.rankingByTurn.push_back(rankings[rand.nextUInt(8)]);
+          c.regretByTurn.push_back((float)rand.nextDouble());
+          c.keys.push_back(keyOfI(500 + (int)rand.nextUInt(20)));
+          c.movesLeftByTurn.push_back((int)rand.nextUInt(6));
+        }
+        const Rgsc::Choice paper =
+          before(absent, c.treeFound, c.treeRanking, c.treeRegret, c.start, c.rankingByTurn, c.regretByTurn, c.keys);
+        differ[0] += !same(absent.choose(c), paper);
+        differ[1] += !same(zero.choose(c), paper);
+        tookTree += paper.found && paper.length == 0;
+        tookPlayed += paper.found && paper.length > 0;
+        // With 3: the tree state and the late positions skipped (a NaN ranking never beats the bar).
+        const bool treeLate = c.treeFound && c.treeMovesLeft < 3;
+        vector<float> ranking = c.rankingByTurn;
+        for(size_t k = 0; k < n; k++)
+          if(c.movesLeftByTurn[k] < 3)
+            ranking[k] = nan;
+        const Rgsc::Choice kept = before(three, c.treeFound && !treeLate, treeLate ? -inf : c.treeRanking,
+                                         c.treeRegret, c.start, ranking, c.regretByTurn, c.keys);
+        passed += !same(three.choose(c), kept);
+        refusedLate += paper.found && !(kept.found && kept.length == paper.length);
+      }
+      check(differ[0] == 0 && differ[1] == 0, "without rgscMinMovesLeft, or with 0: the choice as before (" +
+            to_string(differ[0]) + " and " + to_string(differ[1]) + " of 20000 differ)");
+      check(tookTree > 1000 && tookPlayed > 1000, "the random games choose tree states and played positions");
+      check(passed == 0, "with 3: the choice of the loop with the late states skipped (" + to_string(passed) +
+            " of 20000 differ)");
+      check(refusedLate > 1000 && three.summary().find("games whose candidate had fewer than 3 moves left " +
+            to_string(refusedLate) + ";") != string::npos, "with 3: the games whose choice was passed over, counted");
+      check(absent.summary().find("moves left") == string::npos && zero.summary().find("moves left") == string::npos,
+            "without rgscMinMovesLeft, or with 0: the summary as before");
+    }
 
     bool refused = false;
     try {
