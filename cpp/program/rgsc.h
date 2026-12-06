@@ -35,6 +35,10 @@
 //
 //KataGame fork (abscls-4821): a cap of each state's draws (Settings::maxDraws, rgscMaxDraws; not published, a named
 //departure, off by default). The engine repository's games/enclosure/docs/design/11-rgsc.md.
+//
+//KataGame fork (abscls-wmf1): a game's candidate needs enough moves left in its game (Settings::minMovesLeft,
+//rgscMinMovesLeft; not published, a named departure, off by default). The engine repository's
+//games/enclosure/docs/design/11-rgsc.md.
 
 #include <atomic>
 #include <mutex>
@@ -87,6 +91,16 @@ namespace Rgsc {
     //§4.5). A regret that it cannot lower (Blueprints: a winning move outside the view of the search's inner nodes, a
     //few actions before the end) would keep the state on top, and at tau 0.1 it would take nearly every draw.
     int64_t maxDraws = 0;
+    //KataGame fork (abscls-wmf1): rgscMinMovesLeft, the moves that a candidate's game must play after it, a named
+    //departure: the paper and the authors' code offer any state. A move is the game's own (GameRules::moves_played):
+    //in Blueprints a ply of the site, a pick and its drop one move, so a state's moves left there are 120 minus its
+    //ply; in Enclosure an edge. 0, the default, is the paper's rule. With N > 0, a tree state or a played position
+    //whose game ended fewer than N moves after it is not offered, and the game's next state by the paper's order that
+    //has N moves left is offered in its place (Buffer::choose). The tracker keeps one state a game, so a refused tree
+    //state leaves the game's played positions. A state a few moves before the end can keep a regret that training
+    //cannot lower (Blueprints: a winning move outside the view of the search's inner nodes), and its restart replays
+    //only the end of a game.
+    int minMovesLeft = 0;
     //A buffer that draws only when it holds bufferSize states (the swing buffer).
     bool sampleOnlyWhenFull = false;
     //The swing source (2026-10-11). Its targets are written whenever RGSC is on and swingScale > 0 (0: no swing
@@ -167,6 +181,31 @@ namespace Rgsc {
   //keeps states the state itself, with its turn number and its context frozen (Sgf::PositionSample::frozenContext).
   //False, with the reason, when the state does not come back with its key (restoreState).
   bool startOf(const Entry& entry, int xSize, int ySize, Sgf::PositionSample& start, std::string& why);
+  //KataGame fork (abscls-wmf1): the game's moves (GameRules::moves_played) at each of its positions from the one after
+  //`start` of hist's moves to its end: out[k] at the position after start + k moves, the last one at the game's end.
+  //Replayed from hist's first position, each move in its view of moveViews.
+  std::vector<int> movesPlayedOfGame(const BoardHistory& hist, const std::vector<std::string>& moveViews, size_t start);
+
+  //KataGame fork (abscls-wmf1): a game's states that may be its candidate for one buffer (selfplay.cpp,
+  //rgscOfferCandidate): the tracker's tree state, and each played position, turn k's at the position after start + k
+  //of the game's moves.
+  struct Candidates {
+    bool treeFound = false;
+    float treeRanking = 0.0f;
+    double treeRegret = 0.0;  //the regret value head's, at least the buffer's lowest
+    int treeMovesLeft = 0;    //the game's moves after the tree state (Settings::minMovesLeft)
+    size_t start = 0;
+    std::vector<float> rankingByTurn;
+    std::vector<float> regretByTurn;
+    std::vector<uint64_t> keys;          //of each played position
+    std::vector<int> movesLeftByTurn;    //the game's moves after each played position, or empty without the rule
+  };
+  //The candidate chosen: none, the tree state (length 0), or the played position after `length` of the game's moves.
+  struct Choice {
+    bool found = false;
+    size_t length = 0;
+    double regret = 0.0;
+  };
 
   class Buffer {
    public:
@@ -193,6 +232,12 @@ namespace Rgsc {
     //the hash: the candidate is skipped too (one state a key) and counted.
     void offer(Entry candidate);
     void offer(uint64_t key, double regret, const std::vector<Move>& moves, int origin = ORIGIN_UNKNOWN);
+    //A game's candidate by the paper's order, as the authors' code: the tree state, then a played position that ranks
+    //higher, later positions first, skipping the states in the buffer. KataGame fork (abscls-wmf1): with
+    //Settings::minMovesLeft, a state with fewer moves left is passed over, and the order takes the next one that has
+    //them. A game whose candidate by the paper's order is passed over is counted (summary).
+    Choice choose(const Candidates& candidates);
+    int minMovesLeft() const { return settings.minMovesLeft; }
     //Removes the entry with this key, whose state did not come back for a restart (restoreState), and counts it.
     void reject(uint64_t key);
     //After a game started from the state with this key: the EMA update. None for a game without an outcome
@@ -212,8 +257,8 @@ namespace Rgsc {
     //written after their state left the buffer, and dropped; candidates offered and taken; sample attempts while
     //the buffer was empty, or not yet full; entries rejected at the load and at a restart, and collisions of keys;
     //games at the move cap, and the states that left for one; with a cap of draws, the states that left at it, whose
-    //last restarts count as written after their state left), and this run's regret targets by kind of action
-    //(addRegrets).
+    //last restarts count as written after their state left; with a least number of moves left, the games whose
+    //candidate it refused), and this run's regret targets by kind of action (addRegrets).
     std::string summary() const;
     void countDroppedRestart();
     void countRestartStateGone();
@@ -242,6 +287,7 @@ namespace Rgsc {
     int64_t gamesAtCap = 0;
     int64_t statesDroppedAtCap = 0;
     int64_t statesAtDrawCap = 0;  //the states that left at the cap of draws (Settings::maxDraws)
+    int64_t candidatesRefusedLate = 0;  //the games whose candidate had too few moves left (Settings::minMovesLeft)
     //Regret targets by kind of action: a move of one action, a move's first action, a later action.
     int64_t regretCount[3] = {0, 0, 0};
     double regretSum[3] = {0.0, 0.0, 0.0};
@@ -259,6 +305,8 @@ namespace Rgsc {
     bool found() const { return hasCandidate; }
     float ranking() const { return bestRanking.load(std::memory_order_acquire); }
     float regretValue() const { return candidateRegretValue; }
+    //KataGame fork (abscls-wmf1): the candidate's moves played (GameRules::moves_played), its own count.
+    int movesPlayed() const { return candidateMovesPlayed; }
     //The candidate as an entry, its moves or its state, with its side: its regret, origin and member are the
     //caller's.
     Entry candidate() const;
@@ -270,6 +318,7 @@ namespace Rgsc {
     std::atomic<float> bestRanking;
     bool hasCandidate;
     float candidateRegretValue;
+    int candidateMovesPlayed;
     //The candidate's key, and its moves, or in a game that keeps states its context and turn number with its board,
     //whose text candidate() writes.
     Entry candidateEntry;

@@ -4,8 +4,8 @@
 //
 // Eq. 2 on a short game; a game's outcome; the position key's order independence; the buffer's fill,
 // replace-the-lowest, skip-known and EMA rules, and a restart's state that leaves at the move cap; the cap of a
-// state's draws (rgscMaxDraws); the floor for tree candidates; sampling frequencies against the paper's
-// R^(1/tau) / sum; the start probability; and the save/load round trip (SCRATCH_DIR/rgsc_buffer.txt), with each
+// state's draws (rgscMaxDraws); a game's candidate and the moves left in its game (rgscMinMovesLeft); the floor for
+// tree candidates; sampling frequencies against the paper's R^(1/tau) / sum; the start probability; and the save/load round trip (SCRATCH_DIR/rgsc_buffer.txt), with each
 // state's origin and AZdb member and side, and older files without them.
 
 #include <cmath>
@@ -226,6 +226,82 @@ int main(int argc, char** argv) {
       refused = true;
     }
     check(refused, "rgscMaxDraws is 0 (no cap) or more");
+  }
+
+  // KataGame fork (abscls-wmf1): a game's candidate needs moves left in its game, rgscMinMovesLeft (a named
+  // departure). A game of 5 moves: the played positions of turns 1 to 4 (turn 0's position is the empty board) have
+  // 4, 3, 2 and 1 moves left, and the tree state ranks 0.9 with 1 move left. By the paper's order the position of
+  // turn 4 (0.95) beats the tree state, and nothing else does. Without the key, or with 0: that position, as before.
+  // With 2: the tree state and turn 4 are passed over, and the next by the paper's order is turn 2's position (0.6).
+  {
+    auto settingsOf = [&](const string& file, const string& minMovesLeft) {
+      std::map<string, string> kvs = {{"rgscEnabled", "true"}, {"rgscBufferFile", string(argv[1]) + "/" + file},
+                                      {"rgscBufferSize", "10"}, {"rgscStartProb", "1.0"}};
+      if(!minMovesLeft.empty())
+        kvs["rgscMinMovesLeft"] = minMovesLeft;
+      ConfigParser cfg(kvs);
+      return Rgsc::Settings::load(cfg);
+    };
+    auto gameOf = [&](int treeMovesLeft) {
+      Rgsc::Candidates c;
+      c.treeFound = true;
+      c.treeRanking = 0.9f;
+      c.treeRegret = 0.5;
+      c.treeMovesLeft = treeMovesLeft;
+      c.start = 0;
+      c.rankingByTurn = {0.1f, 0.3f, 0.6f, 0.4f, 0.95f};
+      c.regretByTurn = {0.11f, 0.31f, 0.61f, 0.41f, 0.951f};
+      for(int k = 0; k < 5; k++)
+        c.keys.push_back(keyOfI(10 + k));
+      c.movesLeftByTurn = {5, 4, 3, 2, 1};
+      return c;
+    };
+    auto isPlayed = [](const Rgsc::Choice& c, size_t length, double regret) {
+      return c.found && c.length == length && near(c.regret, regret, 1e-6);
+    };
+    for(const string& none : {string(""), string("0")}) {
+      Rgsc::Buffer paper(settingsOf("rgsc_moves_left_paper.txt", none));
+      const string what = "rgscMinMovesLeft " + (none.empty() ? string("absent") : none);
+      check(paper.minMovesLeft() == 0, what + ": no least number of moves left");
+      check(isPlayed(paper.choose(gameOf(1)), 4, 0.951), what + ": the late position that ranks first (the paper)");
+      Rgsc::Candidates noMoves = gameOf(1);
+      noMoves.movesLeftByTurn.clear();
+      check(isPlayed(paper.choose(noMoves), 4, 0.951), what + ": the moves left are not needed");
+      Rgsc::Candidates treeFirst = gameOf(1);
+      treeFirst.rankingByTurn[4] = 0.5f;
+      const Rgsc::Choice tree = paper.choose(treeFirst);
+      check(tree.found && tree.length == 0 && near(tree.regret, 0.5, 1e-12), what + ": the late tree state (the paper)");
+      check(paper.summary().find("moves left") == string::npos, what + ": the summary is as before");
+    }
+
+    Rgsc::Buffer late(settingsOf("rgsc_moves_left.txt", "2"));
+    check(late.minMovesLeft() == 2, "rgscMinMovesLeft 2 is read");
+    check(isPlayed(late.choose(gameOf(1)), 2, 0.61), "with 2: the late tree state and position are passed over");
+    const Rgsc::Choice tree = late.choose(gameOf(3));
+    check(tree.found && tree.length == 0 && near(tree.regret, 0.5, 1e-12),
+          "with 2: a tree state with 3 moves left is taken, the late position passed over");
+    Rgsc::Candidates inBuffer = gameOf(1);
+    late.offer(keyOfI(12), 0.7, movesOf(12));
+    check(isPlayed(late.choose(inBuffer), 3, 0.41), "with 2: a state in the buffer is still skipped");
+    Rgsc::Candidates tooShort = gameOf(1);
+    tooShort.movesLeftByTurn = {1, 1, 1, 1, 0};
+    check(!late.choose(tooShort).found, "with 2: a game with no state that has 2 moves left offers none");
+    Rgsc::Candidates allEnough = gameOf(1);
+    allEnough.rankingByTurn[4] = 0.5f;
+    allEnough.treeMovesLeft = 2;
+    const Rgsc::Choice exact = late.choose(allEnough);
+    check(exact.found && exact.length == 0, "with 2: a state with exactly 2 moves left is taken");
+    check(late.summary().find("games whose candidate had fewer than 2 moves left 4") != string::npos,
+          "the summary counts the games whose candidate was passed over");
+
+    bool refused = false;
+    try {
+      settingsOf("rgsc_moves_left_negative.txt", "-1");
+    }
+    catch(const StringError&) {
+      refused = true;
+    }
+    check(refused, "rgscMinMovesLeft is 0 (any) or more");
   }
 
   // Sampling: P ~ R^(1/tau) = R^10: weights 0.5^10, 0.5^10, 0.6^10.

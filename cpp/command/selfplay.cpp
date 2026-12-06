@@ -46,6 +46,9 @@ static void signalHandler(int signal)
 //game), later positions first, as the authors' code; states already in the buffer are skipped.
 //KataGame fork (2026-10-27): in a game that keeps states, the played positions are the game's states, replayed from
 //its first position, with the game's context (its komi and asymmetric playouts).
+//KataGame fork (abscls-wmf1): with rgscMinMovesLeft N, a state whose game ended fewer than N moves after it is passed
+//over (Rgsc::Buffer::choose). The tree state's moves left are the game's moves at its end less the tree state's own
+//(TreeTracker::movesPlayed); a played position's, the game's at its end less the position's (Rgsc::movesPlayedOfGame).
 static void rgscOfferCandidate(
   Rgsc::Buffer& buffer, const Rgsc::TreeTracker* tracker, const vector<float>& rankingByTurn,
   const vector<float>& regretByTurn, const FinishedGameData& gameData
@@ -55,25 +58,26 @@ static void rgscOfferCandidate(
   testAssert(hist.moveHistory.size() >= start + regretByTurn.size());
   const Rgsc::Context context = Rgsc::Context::of(
     hist.rules.komi, gameData.playoutDoublingAdvantagePla, gameData.playoutDoublingAdvantage);
-  const vector<uint64_t> keys = Rgsc::playedKeys(hist, gameData.moveViews, start, regretByTurn.size(), context);
-  bool found = tracker->found();
-  float best = tracker->ranking();
-  double regret = found ? std::max(buffer.floorRegret(), (double)tracker->regretValue()) : 0.0;
-  size_t played = 0;  //the length of the played position chosen, 0 for the tracker's state
-  for(size_t k = regretByTurn.size(); k-- > 0; ) {
-    const size_t length = start + k;  //the position the move of turn k was searched in
-    const float ranking = rankingByTurn[k];
-    if(length == 0 || !(ranking > best))
-      continue;
-    if(buffer.contains(keys[k]))
-      continue;
-    found = true;
-    best = ranking;
-    regret = regretByTurn[k];
-    played = length;
+  Rgsc::Candidates candidates;
+  candidates.treeFound = tracker->found();
+  candidates.treeRanking = tracker->ranking();
+  candidates.treeRegret = candidates.treeFound ? std::max(buffer.floorRegret(), (double)tracker->regretValue()) : 0.0;
+  candidates.start = start;
+  candidates.rankingByTurn = rankingByTurn;
+  candidates.regretByTurn = regretByTurn;
+  candidates.keys = Rgsc::playedKeys(hist, gameData.moveViews, start, regretByTurn.size(), context);
+  if(buffer.minMovesLeft() > 0) {
+    const vector<int> movesPlayed = Rgsc::movesPlayedOfGame(hist, gameData.moveViews, start);
+    const int atEnd = movesPlayed.back();
+    candidates.treeMovesLeft = atEnd - tracker->movesPlayed();
+    for(size_t k = 0; k < regretByTurn.size(); k++)
+      candidates.movesLeftByTurn.push_back(atEnd - movesPlayed[k]);
   }
-  if(!found)
+  const Rgsc::Choice choice = buffer.choose(candidates);
+  if(!choice.found)
     return;
+  const size_t played = choice.length;  //the length of the played position chosen, 0 for the tracker's state
+  const double regret = choice.regret;
   //KataGame fork (2026-10-29): the side of the search that produced the state (the tracker's, or a played position's
   //mover), and that search's AZdb member, the game's member of that side.
   Rgsc::Entry entry;
