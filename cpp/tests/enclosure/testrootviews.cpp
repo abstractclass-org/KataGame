@@ -133,12 +133,12 @@ struct Root {
 //none.
 static bool searchViews(
   NNEvaluator* nnEval, Logger& logger, const Root& root, int64_t visits, const RootViews::Report& report,
-  json& ret, RootViews::Choice& choice
+  json& ret, RootViews::Choice& choice, const RootViews::Settings& settings = RootViews::Settings()
 ) {
   AsyncBot bot(params(visits), nnEval, &logger, "testrootviews " + root.label + " " + Global::int64ToString(visits));
   bot.setAlwaysIncludeOwnerMap(report.includeMovesOwnership || report.includeMovesOwnershipStdev);
   return RootViews::search(
-    &bot, root.board, root.hist, root.pla, root.views, TimeControls(), 1.0, RootViews::Settings(), report,
+    &bot, root.board, root.hist, root.pla, root.views, TimeControls(), 1.0, settings, report,
     std::function<void()>(), std::function<bool()>(), ret, choice);
 }
 
@@ -590,6 +590,18 @@ static void checkStops(NNEvaluator* nnEval, Logger& logger, const Root& root) {
             root.hist.isLegal(inView(root.board, choice.view), choice.loc, root.pla),
           root.label + ": a cover of one view with the halving, the usual search");
   }
+  //A stop on an AsyncBot (stopped(), the analysis engine's terminate): no response, with the halving as with the split.
+  for(int halving = 0; halving < 2; halving++) {
+    AsyncBot bot(params(16 * n), nnEval, &logger, "testrootviews stop " + root.label);
+    RootViews::Settings settings;
+    settings.halving = halving == 1;
+    json ret;
+    RootViews::Choice choice;
+    const bool suc = RootViews::search(
+      &bot, root.board, root.hist, root.pla, root.views, TimeControls(), 1.0, settings, report,
+      std::function<void()>(), []() { return true; }, ret, choice);
+    check(!suc, root.label + (halving == 1 ? ": a stop of the halving" : ": a stop of the split") + ": no response");
+  }
   for(int clock = 0; clock < 2; clock++) {
     //2 s of the params' maxTime, or a clock whose time for the root's move is at most 2 s, and visits without end. A
     //search takes 2 playouts at least, so the last ones can end after the time.
@@ -824,14 +836,18 @@ int main(int argc, char** argv) {
     report.perspective = P_WHITE;
     report.includePVVisits = true;
 
-    //Few visits: every pass has 1 visit.
+    //Few visits: every pass has 1 visit. KataGame fork (abscls-il4e.12): with the halving too, whose passes then have
+    //their least visits, 1 each, and leave no visits or no candidate to the rounds. --print writes the split's alone.
+    for(int halving = 0; halving < 2; halving++)
     for(int64_t visits : {(int64_t)1, (int64_t)2, (int64_t)3, 2 * n}) {
       const string where = label + " (" + Global::int64ToString(n) + " views), maxVisits " +
-                           Global::int64ToString(visits);
+                           Global::int64ToString(visits) + (halving == 1 ? ", the halving" : "");
+      RootViews::Settings settings;
+      settings.halving = halving == 1;
       json ret;
       RootViews::Choice choice;
-      const bool suc = searchViews(nnEval, logger, root, visits, report, ret, choice);
-      if(print)
+      const bool suc = searchViews(nnEval, logger, root, visits, report, ret, choice, settings);
+      if(print && halving == 0)
         printf("%s %s %s\n", where.c_str(), suc ? moveText(root, choice).c_str() : "none",
                suc ? ret.dump().c_str() : "");
       check(suc && choice.loc != Board::NULL_LOC, where + ": a response and a move");

@@ -209,7 +209,12 @@ bool RootViews::Searches::next() {
   return current_ >= 0;
 }
 
-RootViews::Searches::~Searches() {}
+Search& RootViews::Searches::target(Search& own) const {
+  if(kept_ != nullptr)
+    return *kept_;
+  own.setPosition(pla_, board_, hist_);
+  return own;
+}
 
 void RootViews::Searches::prepare(const Spec& spec, double share) {
   specs_.push_back(spec);
@@ -234,8 +239,8 @@ void RootViews::Searches::prepare(const Spec& spec, double share) {
   if(!settings_.halving)
     return;
   //The halving: the candidate's tree in this view of its child, kept from round to round.
-  int& tree = child.trees[spec.view];
-  if(tree < 0) {
+  KeptTree& tree = child.trees[spec.view];
+  if(tree.search == nullptr) {
     testAssert(own_ != nullptr);
     const string seed =
       own_->randSeed + "/rootViews/" + Global::intToString(spec.candidate) + "/" + Global::intToString(spec.view);
@@ -252,13 +257,12 @@ void RootViews::Searches::prepare(const Spec& spec, double share) {
     s->diversityMoverIntoRoot = rootPla_;
     if(!child.views[spec.view].empty())
       s->diversityRewardBoard = std::make_shared<const Board>(child.board);
-    tree = (int)trees_.size();
-    trees_.push_back(std::move(s));
+    tree.search = std::move(s);
   }
-  child.treeVisits[spec.view] += spec.newVisits;
-  visits_ = child.treeVisits[spec.view];
+  tree.visits += spec.newVisits;
+  visits_ = tree.visits;
   newVisits_ = spec.newVisits;
-  kept_ = trees_[tree].get();
+  kept_ = tree.search.get();
 }
 
 void RootViews::Searches::makeChild(size_t c) {
@@ -284,9 +288,17 @@ void RootViews::Searches::makeChild(size_t c) {
     const bool suc = setBoardView(child.boards.back(), view, why);
     testAssert(suc);
   }
-  child.trees.assign(child.views.size(), -1);
-  child.treeVisits.assign(child.views.size(), 0);
+  child.trees.resize(child.views.size());
   cand.children.resize(child.views.size());
+}
+
+int64_t RootViews::Searches::passVisits(int i) const {
+  testAssert(budget_ > 0);
+  const int64_t numViews = (int64_t)views_.size();
+  //The ceiling of the product, less 1e-9 so that a rounding error of the double above a whole number (such as
+  //0.55 x 100 = 55.00000000000001) does not add a visit.
+  const int64_t passes = numViews == 1 ? budget_ : (int64_t)ceil(settings_.passShare * (double)budget_ - 1e-9);
+  return std::max((int64_t)1, passes / numViews + (i < passes % numViews ? 1 : 0));
 }
 
 void RootViews::Searches::prepareNext() {
@@ -298,11 +310,8 @@ void RootViews::Searches::prepareNext() {
     const int i = nextSearch_++;
     Spec spec;
     spec.pass = i;
-    if(settings_.halving) {
-      testAssert(budget_ > 0);
-      const int64_t passes = numViews == 1 ? budget_ : (int64_t)ceil(settings_.passShare * (double)budget_ - 1e-9);
-      spec.newVisits = std::max((int64_t)1, passes / numViews + (i < passes % numViews ? 1 : 0));
-    }
+    if(settings_.halving)
+      spec.newVisits = passVisits(i);
     prepare(spec, numViews == 1 ? 1.0 : settings_.passShare / numViews);
     return;
   }
@@ -367,12 +376,10 @@ void RootViews::Searches::startHalving() {
     if(!children_[c].ends)
       searched.push_back(c);
   }
-  //The budget after the passes, which the same rule as prepareNext's gives.
-  const int numViews = (int)views_.size();
-  const int64_t passShare = (int64_t)ceil(settings_.passShare * (double)budget_ - 1e-9);
+  //The budget after the passes.
   int64_t passes = 0;
-  for(int i = 0; i < numViews; i++)
-    passes += std::max((int64_t)1, passShare / numViews + (i < passShare % numViews ? 1 : 0));
+  for(int i = 0; i < (int)views_.size(); i++)
+    passes += passVisits(i);
   schedule_ = halvingSchedule((int)searched.size(), std::max((int64_t)0, budget_ - passes));
   considered_ = searched;
   round_ = -1;
@@ -800,17 +807,13 @@ static bool searchHalving(
     const double timeLeft = moveSeconds - timer.getSeconds();
     if(n > 0 && moveSeconds < 1e20 && timeLeft <= 0.0)
       break;
-    Search* search = searches.kept();
-    if(search == nullptr) {
-      search = &own;
-      own.setPosition(searches.pla(), searches.board(), searches.hist());
-    }
+    Search& search = searches.target(own);
     RootViews::runSearch(
-      *search, searches, searches.seconds(moveSeconds, timeLeft), n == 0 && onSearchBegun ? &onSearchBegun : nullptr,
+      search, searches, searches.seconds(moveSeconds, timeLeft), n == 0 && onSearchBegun ? &onSearchBegun : nullptr,
       &isStopped);
     if(isStopped())
       return false;
-    if(!searches.done(*search, Board::NULL_LOC))
+    if(!searches.done(search, Board::NULL_LOC))
       return false;
   }
   return searches.result(ret, choice);

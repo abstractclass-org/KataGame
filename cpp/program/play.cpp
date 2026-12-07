@@ -1732,7 +1732,9 @@ static bool searchRootViews(
   }
   //KataGame fork (abscls-il4e.12): the module's searches (RootViews::Searches) of the cover, each with its share of the
   //limits `base`, or with the halving its visits of the budget `budget` (the kept trees keep their trees: no
-  //clearing, no hint). onPass takes each pass at its end, while the bot holds its tree. The module's choice.
+  //clearing, no hint). A child search of the halving gives a value to rank by (the design's q-hat), as a check of a
+  //cheap search does, so it has no root noise, also in a full search's choice of the view, whose limits have it.
+  //onPass takes each pass at its end, while the bot holds its tree. The module's choice.
   auto runSearches = [&](
     const SearchLimitsThisMove& base, int64_t budget, const std::function<void(int, Loc)>& onPass
   ) {
@@ -1740,11 +1742,7 @@ static bool searchRootViews(
       new RootViews::Searches(board, hist, pla, views, settings, RootViews::Report()));
     searches->setBudget(std::max((int64_t)1, budget));
     for(int n = 0; searches->next(); n++) {
-      Search* search = searches->kept();
-      if(search == NULL) {
-        search = bot;
-        bot->setPosition(searches->pla(), searches->board(), searches->hist());
-      }
+      Search* search = &searches->target(*bot);
       SearchLimitsThisMove searchLimits = shareOfLimits(base, searches->share());
       if(settings.halving) {
         searchLimits = base;
@@ -1754,6 +1752,7 @@ static bool searchRootViews(
         if(searches->kept() != NULL) {
           searchLimits.clearBotBeforeSearchThisMove = false;
           searchLimits.hintLoc = Board::NULL_LOC;
+          searchLimits.removeRootNoise = true;
         }
       }
       const Loc chosen = runBotWithLimits(search, searches->pla(), playSettings, searchLimits);

@@ -1025,13 +1025,8 @@ void beginSlices(Running& r, Search* target, int64_t maxVisits) {
 bool beginNextView(Running& r) {
   if(!r.searches->next())
     return false;
-  if(r.searches->kept() != nullptr) {
-    beginSlices(r, r.searches->kept(), r.searches->visits());
-    return true;
-  }
-  E.search->setPosition(r.searches->pla(), r.searches->board(), r.searches->hist());
   const int64_t visits = r.searches->visits();
-  beginSlices(r, E.search, visits > 0 ? visits : shareOfVisits(r.visits, r.searches->share()));
+  beginSlices(r, &r.searches->target(*E.search), visits > 0 ? visits : shareOfVisits(r.visits, r.searches->share()));
   return true;
 }
 
@@ -1220,20 +1215,16 @@ json analyze(const json& q) {
     bool suc = true;
     ClockTimer timer;
     while(suc && r->searches->next()) {
-      Search* target = r->searches->kept();
-      if(target == nullptr) {
-        target = E.search;
-        E.search->setPosition(r->searches->pla(), r->searches->board(), r->searches->hist());
-      }
+      Search& target = r->searches->target(*E.search);
       if(r->searches->visits() > 0) {
         // The halving: the search's own visits, and its share of maxTime (RootViews::Searches::seconds).
         const double moveSeconds = maxTime < 1e12 ? maxTime : 1e20;
         const double seconds = r->searches->seconds(moveSeconds, moveSeconds - timer.getSeconds());
-        RootViews::runSearch(*target, *r->searches, seconds, nullptr, nullptr);
+        RootViews::runSearch(target, *r->searches, seconds, nullptr, nullptr);
       }
       else
-        E.search->runWholeSearch(nullptr, nullptr, false, TimeControls(), r->searches->share());
-      suc = r->searches->done(*target, Board::NULL_LOC);
+        target.runWholeSearch(nullptr, nullptr, false, TimeControls(), r->searches->share());
+      suc = r->searches->done(target, Board::NULL_LOC);
     }
     return suc ? analysisReply(*r, false) : errorReply(q["id"], {"", "the search gave no analysis"});
   }

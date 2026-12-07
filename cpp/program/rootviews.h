@@ -113,7 +113,6 @@ namespace RootViews {
       const Board& rootBoard, const BoardHistory& rootHist, Player rootPla, const std::vector<std::string>& views,
       const Settings& settings, const Report& report
     );
-    ~Searches();
     //KataGame fork (abscls-il4e.12): the budget of the whole search in visits, for the halving (Settings::halving),
     //which gives each search its visits as a whole number (visits()). The caller sets it before the first next():
     //the visits of one search with the caller's limits (the fewer of its visits and its playouts).
@@ -122,8 +121,6 @@ namespace RootViews {
     //of the limits share() (genMoveSynchronous's searchFactor). The passes come first, then the checks.
     bool next();
     const Board& board() const { return board_; }
-    //The root in the view of pass i: the cover's view i (KataGame fork, abscls-il4e.11: self-play's root of a move).
-    const Board& viewBoard(int i) const { return boards_[i]; }
     const BoardHistory& hist() const { return hist_; }
     Player pla() const { return pla_; }
     double share() const { return share_; }
@@ -138,6 +135,8 @@ namespace RootViews {
     //the network, the ownership, AZdb's state and RGSC's trackers of the search that ran the first pass), the root
     //player's diversity term, the candidate's reward and the first pass's score centre.
     Search* kept() const { return kept_; }
+    //The Search that runs the search: kept(), or else own, set at board(), hist() and pla().
+    Search& target(Search& own) const;
     //The halving's round of the search, from 1, or 0 for a pass and a check.
     int round() const { return searchRound_; }
     //The search's seconds when the whole search has moveSeconds (none: 1e20 or more), of which timeLeft are left: a
@@ -193,7 +192,13 @@ namespace RootViews {
       int numSearches = 0;
       int64_t totalVisits = 0;
     };
-    //KataGame fork (abscls-il4e.12): a candidate's child position, for its child searches.
+    //KataGame fork (abscls-il4e.12): the halving's kept tree of one view of a candidate's child.
+    struct KeptTree {
+      //null before its first search. A shared_ptr: vector<Child>'s growth copies a Child (its move is not noexcept).
+      std::shared_ptr<Search> search;
+      int64_t visits = 0;  //its planned visits so far
+    };
+    //A candidate's child position, for its child searches.
     struct Child {
       bool ends = false;  //the move ends the game: no search
       Board board;  //the child, in the rule's view
@@ -201,8 +206,7 @@ namespace RootViews {
       Player pla = C_EMPTY;
       std::vector<std::string> views;  //the views that its searches search: {""} without rootViewsChildViews
       std::vector<Board> boards;  //the child in each of them
-      std::vector<int> trees;  //the halving: each view's kept tree in trees_, or -1 before its first search
-      std::vector<int64_t> treeVisits;  //the halving: each view's planned visits so far
+      std::vector<KeptTree> trees;  //the halving: each view's kept tree
     };
     //A search that next() gave: a pass, or a candidate's child search in one view of the child.
     struct Spec {
@@ -216,6 +220,9 @@ namespace RootViews {
     void prepareNext();
     //Gives the search spec as the next one.
     void prepare(const Spec& spec, double share);
+    //The visits of pass i with the halving: passShare of the budget, split among the passes as evenly as whole visits
+    //allow, at least 1 each (one view: the whole budget).
+    int64_t passVisits(int i) const;
     //The child of the candidate c, in children_.
     void makeChild(size_t c);
     //The halving: its rounds after the passes, and each next round. False when no round is left.
@@ -257,7 +264,6 @@ namespace RootViews {
     int64_t visits_ = 0, newVisits_ = 0;
     Search* kept_ = nullptr;
     int searchRound_ = 0;
-    std::vector<std::unique_ptr<Search>> trees_;  //the halving's kept trees
     const Search* own_ = nullptr;  //the caller's search of the passes, whose settings a kept tree takes
     double scoreCenter_ = 0.0;  //the first pass's
     std::vector<std::vector<int64_t>> schedule_;  //the halving's rounds
