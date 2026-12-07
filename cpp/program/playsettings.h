@@ -130,6 +130,14 @@ struct PlaySettings {
   //cover of one view and the side positions do not change, and AZdb's members 1 to 4 take the same rule as member 0.
   //It needs rootViews. Off by default.
   bool rootViewsCheapPasses;
+  //KataGame fork (abscls-il4e.12): the analysis engine's rootViewsHalving and rootViewsChildViews (RootViews::Settings),
+  //off by default. With rootViewsHalving, a cheap search takes the halving in place of the split, and with
+  //rootViewsCheapPasses the halving chooses a full search's view in place of the cheap passes: the module's search of
+  //the root with the visits of the cheap passes in all (the cover's views times the cheap search's visits), then the
+  //search again in the view of the pass where the module's move has the most visits. A side position takes the same
+  //choice with the cheap search's visits of its own limits, then its search in that view with its own limits.
+  bool rootViewsHalving;
+  bool rootViewsChildViews;
 
   //Don't stochastically integerify target weights
   bool noResolveTargetWeights;

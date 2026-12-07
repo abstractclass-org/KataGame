@@ -155,6 +155,12 @@ struct Search {
   //the move's node (computeDiversityRewardOfMove). C_EMPTY (the default): the term is plaThatSearchIsFor's, and the
   //root has no reward. setPosition keeps it, as it keeps fixedScoreCenter. Without the term, it changes nothing.
   Player diversityMoverIntoRoot;
+  //KataGame fork (abscls-il4e.12): with diversityMoverIntoRoot set, the position whose reward the root takes in place
+  //of the root's own: the candidate's child in the rule's view, for a child search of the root's views in another view
+  //of the child (RootViews::Searches). A set view sets the position's orientation, and the reward reads the mover's
+  //view in that orientation, so the root's own board can give another reward. nullptr (the default): the root's board.
+  //setPosition keeps it, as it keeps diversityMoverIntoRoot.
+  std::shared_ptr<const Board> diversityRewardBoard;
   //KataGame fork (abscls-hqyw.15): AZdb's team (SearchParams::diversityTeam). The member that the team chose for the
   //last search (chooseDiversityTeamMember), or -1 when no team has chosen. And each member's value of that search's
   //root for the player to move, win less loss of the member's own value head, which the choice compared.

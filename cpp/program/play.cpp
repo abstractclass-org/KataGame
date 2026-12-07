@@ -1684,6 +1684,14 @@ static double passValue(const Search* bot, Player pla) {
 //  the action's limits, for every player, AZdb's members 1 to 4 too: a check keeps the root mover's diversity term and
 //  counts its candidate's reward (abscls-e0gz). The move is the search's choice, named in the view of the pass that
 //  gave it, and the turn takes that pass.
+//- KataGame fork (abscls-il4e.12): with PlaySettings::rootViewsHalving, the cheap search takes the halving in place of
+//  the split, with the cheap search's visits as its budget, and its move is the module's choice, as above. With
+//  rootViewsCheapPasses too, a full search's view and a side position's come from the module's choice: the module
+//  searches with the visits of the cheap passes in all (the cover's views times the cheap search's visits, a side
+//  position's of its own limits) and the limits of the action (a side position's: no clearing, no noise change), and
+//  the bot then searches the root again in the view of the pass where the module's move has the most visits, with the
+//  whole of the action's limits (a side position's own), at the passes' score centre. The halving's child searches run
+//  on the module's kept trees, never cleared between rounds.
 static bool searchRootViews(
   Search* bot, const Board& board, const BoardHistory& hist, Player pla, const vector<string>& views,
   const PlaySettings& playSettings, const SearchLimitsThisMove* limits,
@@ -1692,6 +1700,12 @@ static bool searchRootViews(
 ) {
   const int numViews = (int)views.size();
   const RootViews::SettingsReset settingsReset{*bot};
+  RootViews::Settings settings;
+  settings.passShare = playSettings.rootViewsPassShare;
+  settings.candidates = playSettings.rootViewsCandidates;
+  settings.finalists = playSettings.rootViewsFinalists;
+  settings.halving = playSettings.rootViewsHalving;
+  settings.childViews = playSettings.rootViewsChildViews;
   auto run = [&](Player movePla, const SearchLimitsThisMove* searchLimits) {
     return searchLimits == NULL ? bot->runWholeSearchAndGetMove(movePla)
       : runBotWithLimits(bot, movePla, playSettings, *searchLimits);
@@ -1716,6 +1730,49 @@ static bool searchRootViews(
     recordPass(views[0]);
     return true;
   }
+  //KataGame fork (abscls-il4e.12): the module's searches (RootViews::Searches) of the cover, each with its share of the
+  //limits `base`, or with the halving its visits of the budget `budget` (the kept trees keep their trees: no
+  //clearing, no hint). onPass takes each pass at its end, while the bot holds its tree. The module's choice.
+  auto runSearches = [&](
+    const SearchLimitsThisMove& base, int64_t budget, const std::function<void(int, Loc)>& onPass
+  ) {
+    std::unique_ptr<RootViews::Searches> searches(
+      new RootViews::Searches(board, hist, pla, views, settings, RootViews::Report()));
+    searches->setBudget(std::max((int64_t)1, budget));
+    for(int n = 0; searches->next(); n++) {
+      Search* search = searches->kept();
+      if(search == NULL) {
+        search = bot;
+        bot->setPosition(searches->pla(), searches->board(), searches->hist());
+      }
+      SearchLimitsThisMove searchLimits = shareOfLimits(base, searches->share());
+      if(settings.halving) {
+        searchLimits = base;
+        searchLimits.doAlterVisitsPlayouts = true;
+        searchLimits.numAlterVisits = searches->visits();
+        searchLimits.numAlterPlayouts = searches->newVisits();
+        if(searches->kept() != NULL) {
+          searchLimits.clearBotBeforeSearchThisMove = false;
+          searchLimits.hintLoc = Board::NULL_LOC;
+        }
+      }
+      const Loc chosen = runBotWithLimits(search, searches->pla(), playSettings, searchLimits);
+      if(n < numViews) {
+        recordPass(views[n]);
+        if(onPass)
+          onPass(n, chosen);
+      }
+      const bool suc = searches->done(*search, chosen);
+      testAssert(suc);
+    }
+    nlohmann::json response;
+    RootViews::Choice choice;
+    const bool suc = searches->result(response, choice);
+    testAssert(suc && choice.pass >= 0 && choice.pass < numViews);
+    if(record != NULL)
+      record->response = std::move(response);
+    return choice;
+  };
 
   const bool cheap = limits != NULL && limits->isCheapSearch;
   if(!cheap) {
@@ -1731,6 +1788,39 @@ static bool searchRootViews(
       //A search stops at its visits or at its playouts, whichever it reaches first.
       searchAgain = std::min(passLimits.numAlterVisits, passLimits.numAlterPlayouts) <
         std::min(limits->numAlterVisits, limits->numAlterPlayouts);
+    }
+    //KataGame fork (abscls-il4e.12): with the halving, the module chooses the view in place of the cheap passes, with
+    //their visits in all, and the bot searches the root in the view of the pass where the module's move has the most
+    //visits, as after the cheap passes. A side position does the same with the cheap search's visits of its own limits.
+    if(settings.halving && playSettings.rootViewsCheapPasses) {
+      SearchLimitsThisMove base;
+      int64_t passVisits = 0;
+      if(limits != NULL) {
+        base = *limits;
+        passVisits = searchAgain ? std::min(passLimits.numAlterVisits, passLimits.numAlterPlayouts) : 0;
+      }
+      else {
+        base.doAlterVisitsPlayouts = false;
+        base.numAlterVisits = bot->searchParams.maxVisits;
+        base.numAlterPlayouts = bot->searchParams.maxPlayouts;
+        base.clearBotBeforeSearchThisMove = false;
+        base.removeRootNoise = false;
+        base.targetWeight = 1.0f;
+        base.isCheapSearch = false;
+        base.playoutDoublingAdvantage = 0.0;
+        base.playoutDoublingAdvantagePla = C_EMPTY;
+        base.hintLoc = Board::NULL_LOC;
+        base.numCheapVisits = std::min(base.numAlterVisits, (int64_t)playSettings.cheapSearchVisits);
+        base.numCheapPlayouts = std::min(base.numAlterPlayouts, (int64_t)playSettings.cheapSearchVisits);
+        const int64_t cheapVisits = std::min(base.numCheapVisits, base.numCheapPlayouts);
+        if(cheapVisits > 0 && cheapVisits < std::min(base.numAlterVisits, base.numAlterPlayouts))
+          passVisits = cheapVisits;
+      }
+      if(passVisits > 0) {
+        const RootViews::Choice choice = runSearches(base, numViews * passVisits, nullptr);
+        searchView(views[choice.pass]);
+        return true;
+      }
     }
     const SearchLimitsThisMove* passesLimits = searchAgain ? &passLimits : limits;
     double best = 0.0;
@@ -1761,46 +1851,34 @@ static bool searchRootViews(
     return true;
   }
 
-  RootViews::Settings settings;
-  settings.passShare = playSettings.rootViewsPassShare;
-  settings.candidates = playSettings.rootViewsCandidates;
-  settings.finalists = playSettings.rootViewsFinalists;
-  std::unique_ptr<RootViews::Searches> searches(
-    new RootViews::Searches(board, hist, pla, views, settings, RootViews::Report()));
   vector<std::unique_ptr<TurnSearch>> passes;
   //Each pass's moves with their V_selected, then its root's (NULL_LOC): the turn's move comes from a pass or a check,
   //and reads its value in its pass here.
   vector<vector<std::pair<Loc, float>>> passMoveValues;
-  for(int n = 0; searches->next(); n++) {
-    bot->setPosition(searches->pla(), searches->board(), searches->hist());
-    const SearchLimitsThisMove shareLimits = shareOfLimits(*limits, searches->share());
-    const Loc chosen = run(searches->pla(), &shareLimits);
-    if(n < numViews) {
-      //A pass: the turn can take it, with its moves' values.
-      recordPass(views[n]);
-      passes.emplace_back(new TurnSearch());
-      TurnSearch& pass = *passes.back();
-      takeTurnSearch(
-        pass, bot, searches->board(), hist, pla, chosen, playSettings, true, locsBuf, playSelectionValuesBuf);
-      pass.view = views[n];
-      passMoveValues.emplace_back();
-      ConstSearchNodeChildrenReference children = bot->rootNode->getChildren();
-      const int capacity = children.getCapacity();
-      for(int i = 0; i<capacity; i++) {
-        if(children[i].getIfAllocated() == NULL)
-          break;
-        const Loc moveLoc = children[i].getMoveLoc();
-        passMoveValues.back().emplace_back(moveLoc, selectedChildWhiteWinLoss(bot, moveLoc));
-      }
-      passMoveValues.back().emplace_back(Board::NULL_LOC, selectedChildWhiteWinLoss(bot, Board::NULL_LOC));
+  vector<Board> passBoards;  //each pass's root, in its view
+  //A pass: the turn can take it, with its moves' values.
+  auto onPass = [&](int n, Loc chosen) {
+    passBoards.push_back(bot->getRootBoard());
+    passes.emplace_back(new TurnSearch());
+    TurnSearch& pass = *passes.back();
+    takeTurnSearch(
+      pass, bot, bot->getRootBoard(), hist, pla, chosen, playSettings, true, locsBuf, playSelectionValuesBuf);
+    pass.view = views[n];
+    passMoveValues.emplace_back();
+    ConstSearchNodeChildrenReference children = bot->rootNode->getChildren();
+    const int capacity = children.getCapacity();
+    for(int i = 0; i<capacity; i++) {
+      if(children[i].getIfAllocated() == NULL)
+        break;
+      const Loc moveLoc = children[i].getMoveLoc();
+      passMoveValues.back().emplace_back(moveLoc, selectedChildWhiteWinLoss(bot, moveLoc));
     }
-    const bool suc = searches->done(*bot, chosen);
-    testAssert(suc);
-  }
-  nlohmann::json response;
-  RootViews::Choice choice;
-  const bool suc = searches->result(response, choice);
-  testAssert(suc && choice.pass >= 0 && choice.pass < (int)passes.size());
+    passMoveValues.back().emplace_back(Board::NULL_LOC, selectedChildWhiteWinLoss(bot, Board::NULL_LOC));
+  };
+  //The cheap search's budget for the halving: its visits (a search stops at its visits or its playouts).
+  const RootViews::Choice choice =
+    runSearches(*limits, std::min(limits->numAlterVisits, limits->numAlterPlayouts), onPass);
+  testAssert(choice.pass < (int)passes.size());
   turn.take(*passes[choice.pass]);
   turn.loc = choice.passLoc;
   //The move's V_selected in its pass: its child's, or the root's for a move without a child there (the last entry), as
@@ -1813,7 +1891,7 @@ static bool searchRootViews(
       break;
     }
   }
-  turnBoard = searches->viewBoard(choice.pass);
+  turnBoard = passBoards[choice.pass];
   return false;
 }
 

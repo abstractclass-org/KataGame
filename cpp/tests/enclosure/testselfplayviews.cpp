@@ -44,6 +44,12 @@
 //     and no reward at its root, as only a check of the root's views continues a search below a move. The setting of
 //     the checks (Search::diversityMoverIntoRoot) is off (C_EMPTY) after the search. With a member 1 to 4 in
 //     OVERRIDES, the term is the member's.
+//   - KataGame fork (abscls-il4e.12): with rootViewsHalving in OVERRIDES (or PASSES_OVERRIDES), the module's searches
+//     (RootViews::Searches) in place of the passes above where the halving acts: their passes take passShare of the
+//     module's budget, as evenly as whole visits allow. A full search with rootViewsCheapPasses and a side position:
+//     the budget is the cover's views times the cheap search's visits, the move's view is the view of the pass where
+//     the module's move (its response's first candidate) has the most visits, and the move's search has maxVisits
+//     visits. A cheap search: the budget is its visits, and its move is the module's move.
 //   The bots take the config with OVERRIDES, then PASSES_OVERRIDES when given (OUT_DIR "" for no files): for example
 //   bpj5's visits (maxVisits=600,cheapSearchVisits=100) on the positions of short games.
 //   The test prints, for each position, the network's rows of the full search with the setting and without it, each
@@ -364,11 +370,72 @@ static void checkPasses(const PassesPosition& p, const SearchParams& params, NNE
     return best;
   };
 
+  //KataGame fork (abscls-il4e.12): with rootViewsHalving, the module's searches. Its passes take passShare of its budget
+  //in all, as evenly as whole visits allow, and its move is its response's first candidate. The move's view of a full
+  //search with cheap passes and of a side position is the view of the pass where the module's move has the most visits
+  //(among each pass's first rootViewsCandidates moves, the first such pass).
+  const bool halving = playSettings.rootViewsHalving;
+  auto halvingPasses = [&](const Play::RootViewsSearch& s, int64_t budget) {
+    int64_t sum = 0;
+    for(const Play::RootViewsPass& pass : s.passes)
+      sum += pass.visits;
+    const int64_t share = (int64_t)ceil(playSettings.rootViewsPassShare * (double)budget - 1e-9);
+    check(sum == std::max(share, (int64_t)cover.size()), where + ": the halving's passes of " + to_string(sum) +
+          " visits, of a budget of " + to_string(budget));
+    check(s.response.is_object() && !s.response["moveInfos"].empty() && s.response["passes"].size() == cover.size(),
+          where + ": the module's response");
+  };
+  //The child position of a move's text in a view of p.
+  auto childOf = [&](const string& view, const string& move) {
+    Board viewed = p.board;
+    FinishedGameData::setBoardView(viewed, view);
+    GameRules::Position q = viewed.pos;
+    GameRules::play(q, Board::actionOfMoveLoc(Location::ofString(move, viewed)));
+    return GameRules::hash(q);
+  };
+  auto moduleMove = [&](const Play::RootViewsSearch& s) {
+    const nlohmann::json& top = s.response["moveInfos"][0];
+    return childOf(top.value("view", string()), top["move"].get<string>());
+  };
+  auto winnerPassView = [&](const Play::RootViewsSearch& s) {
+    const Hash128 winner = moduleMove(s);
+    int best = -1;
+    int64_t bestVisits = -1;
+    for(size_t i = 0; i < s.response["passes"].size(); i++) {
+      const nlohmann::json& pass = s.response["passes"][i];
+      int taken = 0;
+      for(const nlohmann::json& info : pass["moveInfos"]) {
+        if(taken >= playSettings.rootViewsCandidates)
+          break;
+        if(info.contains("isSymmetryOf"))
+          continue;
+        taken++;
+        const int64_t visits = info["visits"].get<int64_t>();
+        if(childOf(pass["view"].get<string>(), info["move"].get<string>()) == winner && visits > bestVisits) {
+          best = (int)i;
+          bestVisits = visits;
+        }
+      }
+    }
+    check(best >= 0, where + ": the module's move is a candidate of a pass");
+    return best >= 0 ? cover[best] : string("?");
+  };
+
   //A full search with the setting.
-  const Play::RootViewsSearch cheapPasses = search(on, Play::RootViewsLimits::FULL, "a full search with cheap passes");
+  const Play::RootViewsSearch cheapPasses = search(
+    on, Play::RootViewsLimits::FULL,
+    halving ? "a full search, the halving's choice of the view" : "a full search with cheap passes");
   const int64_t rowsCheap = rows;
-  passVisits(cheapPasses, cheapVisits);
-  bestView(cheapPasses);
+  if(halving) {
+    halvingPasses(cheapPasses, (int64_t)cover.size() * cheapVisits);
+    check(cheapPasses.view == winnerPassView(cheapPasses), where + ": the move's view '" + cheapPasses.view +
+          "' is the view of the pass where the module's move has the most visits");
+    check(cheapPasses.visits == maxVisits, where + ": the move's search of " + to_string(cheapPasses.visits) + " visits");
+  }
+  else {
+    passVisits(cheapPasses, cheapVisits);
+    bestView(cheapPasses);
+  }
   check(cheapPasses.treeKept, where + ": the bot holds the move's search");
   check(bot->getRootVisits() == maxVisits && bot->lastSearchNumPlayouts == maxVisits,
         where + ": the bot's root of " + to_string(bot->getRootVisits()) + " visits, " +
@@ -392,17 +459,34 @@ static void checkPasses(const PassesPosition& p, const SearchParams& params, NNE
          p.where.c_str(), (int)cover.size(), (long long)rowsCheap, (long long)rows);
 
   //A cheap search with it.
-  const Play::RootViewsSearch cheap = search(on, Play::RootViewsLimits::CHEAP, "a cheap search");
+  const Play::RootViewsSearch cheap =
+    search(on, Play::RootViewsLimits::CHEAP, halving ? "a cheap search, the halving" : "a cheap search");
   int64_t sum = 0;
   for(const Play::RootViewsPass& pass : cheap.passes)
     sum += pass.visits;
   check(sum <= cheapVisits + (int64_t)cover.size(), where + ": passes of " + to_string(sum) + " visits");
   check(cheap.visits <= cheapVisits, where + ": the move's search of " + to_string(cheap.visits) + " visits");
+  if(halving) {
+    halvingPasses(cheap, cheapVisits);
+    Board cheapRoot = p.board;
+    FinishedGameData::setBoardView(cheapRoot, cheap.view);
+    check(childOf(cheap.view, Location::toString(cheap.loc, cheapRoot)) == moduleMove(cheap),
+          where + ": the cheap search's move is the module's move");
+  }
 
   //A side position with it.
-  const Play::RootViewsSearch side = search(on, Play::RootViewsLimits::SIDE_POSITION, "a side position");
-  passVisits(side, maxVisits);
-  bestView(side);
+  const Play::RootViewsSearch side = search(
+    on, Play::RootViewsLimits::SIDE_POSITION, halving ? "a side position, the halving's choice" : "a side position");
+  if(halving) {
+    halvingPasses(side, (int64_t)cover.size() * cheapVisits);
+    check(side.view == winnerPassView(side), where + ": the move's view '" + side.view +
+          "' is the view of the pass where the module's move has the most visits");
+    check(side.visits == maxVisits, where + ": the move's search of " + to_string(side.visits) + " visits");
+  }
+  else {
+    passVisits(side, maxVisits);
+    bestView(side);
+  }
 }
 
 static void readGame(int gameIdx, const FinishedGameData& data, int64_t maxVisits, Counts& counts,

@@ -7,6 +7,7 @@
 
 #include "../core/global.h"
 #include "../core/test.h"
+#include "../core/timer.h"
 #include "../neuralnet/nninputs.h"
 #include "../search/searchnode.h"
 
@@ -21,7 +22,47 @@ RootViews::Settings RootViews::loadSettings(ConfigParser& cfg) {
     settings.candidates = cfg.getInt("rootViewsCandidates", 1, 100);
   if(cfg.contains("rootViewsFinalists"))
     settings.finalists = cfg.getInt("rootViewsFinalists", 1, 100);
+  if(cfg.contains("rootViewsHalving"))
+    settings.halving = cfg.getBool("rootViewsHalving");
+  if(cfg.contains("rootViewsChildViews"))
+    settings.childViews = cfg.getBool("rootViewsChildViews");
   return settings;
+}
+
+vector<vector<int64_t>> RootViews::halvingSchedule(int m, int64_t budget) {
+  vector<vector<int64_t>> rounds;
+  if(m <= 0 || budget <= 0)
+    return rounds;
+  if(m == 1) {
+    rounds.push_back({budget});
+    return rounds;
+  }
+  //ceil(log2 m), as mctx's int(math.ceil(math.log2(m))), in integers.
+  int64_t log2m = 0;
+  while(((int64_t)1 << log2m) < m)
+    log2m++;
+  int64_t left = budget;
+  int considered = m;
+  while(left > 0) {
+    if(considered == 2) {
+      const int64_t each = left / 2;
+      if(each > 0)
+        rounds.push_back({each, each});
+      break;
+    }
+    const int64_t extra = std::max((int64_t)1, budget / (log2m * considered));
+    vector<int64_t> visits(considered, extra);
+    if(extra * considered > left) {
+      //The last round: mctx gives each candidate one visit in turn, in the order of their rank, until the budget ends.
+      for(int i = 0; i < considered; i++)
+        visits[i] = left / considered + (i < left % considered ? 1 : 0);
+    }
+    for(int64_t v : visits)
+      left -= v;
+    rounds.push_back(std::move(visits));
+    considered = std::max(2, considered / 2);
+  }
+  return rounds;
 }
 
 vector<string> RootViews::cover(const Board& board) {
@@ -138,6 +179,9 @@ RootViews::Searches::Searches(
     report.perspective == P_BLACK || (report.perspective != P_WHITE && rootPla == P_BLACK) ? P_BLACK : P_WHITE;
   moverSign_ = rootPla == report_.perspective ? 1.0 : -1.0;
   testAssert(!views.empty());
+  //KataGame fork (abscls-il4e.12): a cover of one view gets the usual search in that view, with the halving too.
+  if(views.size() == 1)
+    settings_.halving = false;
   boards_.reserve(views.size());
   for(const string& view : views) {
     boards_.push_back(rootBoard);
@@ -165,23 +209,108 @@ bool RootViews::Searches::next() {
   return current_ >= 0;
 }
 
+RootViews::Searches::~Searches() {}
+
+void RootViews::Searches::prepare(const Spec& spec, double share) {
+  specs_.push_back(spec);
+  upcoming_ = (int)specs_.size() - 1;
+  share_ = share;
+  kept_ = nullptr;
+  visits_ = 0;
+  newVisits_ = 0;
+  searchRound_ = spec.pass < 0 && settings_.halving ? round_ + 1 : 0;
+  if(spec.pass >= 0) {
+    board_ = boards_[spec.pass];
+    hist_ = rootHist_;
+    pla_ = rootPla_;
+    if(settings_.halving)
+      visits_ = newVisits_ = spec.newVisits;
+    return;
+  }
+  Child& child = children_[spec.candidate];
+  board_ = child.boards[spec.view];
+  hist_ = child.hist;
+  pla_ = child.pla;
+  if(!settings_.halving)
+    return;
+  //The halving: the candidate's tree in this view of its child, kept from round to round.
+  int& tree = child.trees[spec.view];
+  if(tree < 0) {
+    testAssert(own_ != nullptr);
+    const string seed =
+      own_->randSeed + "/rootViews/" + Global::intToString(spec.candidate) + "/" + Global::intToString(spec.view);
+    std::unique_ptr<Search> s(
+      new Search(own_->searchParams, own_->nnEvaluator, own_->humanEvaluator, own_->logger, seed));
+    s->alwaysIncludeOwnerMap = own_->alwaysIncludeOwnerMap;
+    s->setDiversityState(own_->diversityState);
+    if(own_->evalCache != nullptr)
+      s->setExternalEvalCache(own_->evalCache);
+    s->rgscTracker = own_->rgscTracker;
+    s->rgscSwingTracker = own_->rgscSwingTracker;
+    s->setPosition(pla_, board_, hist_);
+    s->fixedScoreCenter = scoreCenter_;
+    s->diversityMoverIntoRoot = rootPla_;
+    if(!child.views[spec.view].empty())
+      s->diversityRewardBoard = std::make_shared<const Board>(child.board);
+    tree = (int)trees_.size();
+    trees_.push_back(std::move(s));
+  }
+  child.treeVisits[spec.view] += spec.newVisits;
+  visits_ = child.treeVisits[spec.view];
+  newVisits_ = spec.newVisits;
+  kept_ = trees_[tree].get();
+}
+
+void RootViews::Searches::makeChild(size_t c) {
+  //The move in the root's own view when that view names it. Else in its pass's view, and then the child's history
+  //starts at the child (restartHistory), as GTP's game after such a move. The child has the rule's view, as every
+  //position after an action has.
+  Candidate& cand = results_.candidates[c];
+  Child& child = children_[c];
+  const bool own = cand.own != Board::NULL_LOC;
+  child.board = own ? rootBoard_ : boards_[cand.pass];
+  child.hist = rootHist_;
+  child.hist.makeBoardMoveAssumeLegal(child.board, own ? cand.own : cand.loc, rootPla_, NULL);
+  child.ends = child.hist.isGameFinished;
+  if(child.ends)
+    return;  //the pass's value is the result's
+  if(!own)
+    restartHistory(child.board, child.hist);
+  child.pla = child.hist.presumedNextMovePla;
+  child.views = settings_.childViews ? cover(child.board) : vector<string>{""};
+  for(const string& view : child.views) {
+    child.boards.push_back(child.board);
+    string why;
+    const bool suc = setBoardView(child.boards.back(), view, why);
+    testAssert(suc);
+  }
+  child.trees.assign(child.views.size(), -1);
+  child.treeVisits.assign(child.views.size(), 0);
+  cand.children.resize(child.views.size());
+}
+
 void RootViews::Searches::prepareNext() {
   upcoming_ = -1;
   const int numViews = (int)views_.size();
   if(nextSearch_ < numViews) {
-    //A pass: the root in one view, with an even share of the passes' share (one view: the whole budget).
-    upcoming_ = nextSearch_++;
-    board_ = boards_[upcoming_];
-    hist_ = rootHist_;
-    pla_ = rootPla_;
-    share_ = numViews == 1 ? 1.0 : settings_.passShare / numViews;
+    //A pass: the root in one view, with an even share of the passes' share (one view: the whole budget). With the
+    //halving, the passes take passShare of the budget, split among them as evenly as whole visits allow.
+    const int i = nextSearch_++;
+    Spec spec;
+    spec.pass = i;
+    if(settings_.halving) {
+      testAssert(budget_ > 0);
+      const int64_t passes = numViews == 1 ? budget_ : (int64_t)ceil(settings_.passShare * (double)budget_ - 1e-9);
+      spec.newVisits = std::max((int64_t)1, passes / numViews + (i < passes % numViews ? 1 : 0));
+    }
+    prepare(spec, numViews == 1 ? 1.0 : settings_.passShare / numViews);
     return;
   }
   if(numViews == 1 || results_.candidates.empty())
     return;
-  //The checks of the finalists, the candidates with the best values of the passes: a search of each one's child
-  //position.
-  if(order_.empty()) {
+  if(!started_) {
+    started_ = true;
+    //The candidates by their passes' values.
     const vector<Candidate>& candidates = results_.candidates;
     order_.resize(candidates.size());
     for(size_t i = 0; i < order_.size(); i++)
@@ -189,46 +318,161 @@ void RootViews::Searches::prepareNext() {
     std::stable_sort(order_.begin(), order_.end(), [&](size_t a, size_t b) {
       return candidates[a].value > candidates[b].value;
     });
-    numFinalists_ = std::min<size_t>(std::max(1, settings_.finalists), order_.size());
+    children_.resize(candidates.size());
+    if(settings_.halving)
+      startHalving();
+    else {
+      //The checks of the finalists, the candidates with the best values of the passes: a search of each one's child
+      //position, in each view of the child's.
+      numFinalists_ = std::min<size_t>(std::max(1, settings_.finalists), order_.size());
+      for(size_t f = 0; f < numFinalists_; f++) {
+        makeChild(order_[f]);
+        const Child& child = children_[order_[f]];
+        for(size_t v = 0; !child.ends && v < child.views.size(); v++) {
+          Spec spec;
+          spec.candidate = (int)order_[f];
+          spec.view = (int)v;
+          queue_.push_back(spec);
+        }
+      }
+    }
   }
-  while(nextSearch_ < numViews + (int)numFinalists_) {
-    const int f = nextSearch_++ - numViews;
-    //The move in the root's own view when that view names it. Else in its pass's view, and then the child's history
-    //starts at the child (restartHistory), as GTP's game after such a move.
-    const Candidate& c = results_.candidates[order_[f]];
-    const bool own = c.own != Board::NULL_LOC;
-    board_ = own ? rootBoard_ : boards_[c.pass];
-    hist_ = rootHist_;
-    hist_.makeBoardMoveAssumeLegal(board_, own ? c.own : c.loc, rootPla_, NULL);
-    if(hist_.isGameFinished)
-      continue;  //the pass's value is the result's
-    if(!own)
-      restartHistory(board_, hist_);
-    pla_ = hist_.presumedNextMovePla;
-    share_ = (1.0 - settings_.passShare) / numFinalists_;
-    upcoming_ = numViews + f;
+  if(settings_.halving) {
+    //The round's searches, then the next round's.
+    while(queue_.empty()) {
+      if(round_ >= (int)schedule_.size())
+        return;
+      endRound();
+      if(!startRound())
+        return;
+    }
+  }
+  if(queue_.empty())
     return;
+  const Spec spec = queue_.front();
+  queue_.erase(queue_.begin());
+  //A check's share: the checks' share of the visits, even among the finalists and then among each child's views. The
+  //halving's searches take their visits as whole numbers.
+  double share = 0.0;
+  if(!settings_.halving)
+    share = (1.0 - settings_.passShare) / numFinalists_ / children_[spec.candidate].views.size();
+  prepare(spec, share);
+}
+
+void RootViews::Searches::startHalving() {
+  //The candidates whose child does not end the game, in the order of their passes' values.
+  vector<size_t> searched;
+  for(size_t c : order_) {
+    makeChild(c);
+    if(!children_[c].ends)
+      searched.push_back(c);
   }
+  //The budget after the passes, which the same rule as prepareNext's gives.
+  const int numViews = (int)views_.size();
+  const int64_t passShare = (int64_t)ceil(settings_.passShare * (double)budget_ - 1e-9);
+  int64_t passes = 0;
+  for(int i = 0; i < numViews; i++)
+    passes += std::max((int64_t)1, passShare / numViews + (i < passShare % numViews ? 1 : 0));
+  schedule_ = halvingSchedule((int)searched.size(), std::max((int64_t)0, budget_ - passes));
+  considered_ = searched;
+  round_ = -1;
+  startRound();
+}
+
+bool RootViews::Searches::startRound() {
+  round_++;
+  queue_.clear();
+  roundVisits_ = 0;
+  roundSeconds_ = -1.0;
+  if(round_ >= (int)schedule_.size())
+    return false;
+  const vector<int64_t>& visits = schedule_[round_];
+  testAssert(visits.size() == considered_.size());
+  for(size_t i = 0; i < visits.size(); i++) {
+    if(visits[i] <= 0)
+      continue;  //out: the budget ended in this round
+    const size_t c = considered_[i];
+    Candidate& cand = results_.candidates[c];
+    cand.round = round_ + 1;
+    cand.roundVisits = visits[i];
+    //The candidate's visits split evenly among its child's views, at least 1 each.
+    const int64_t n = (int64_t)children_[c].views.size();
+    for(int64_t v = 0; v < n; v++) {
+      Spec spec;
+      spec.candidate = (int)c;
+      spec.view = (int)v;
+      spec.newVisits = std::max((int64_t)1, visits[i] / n + (v < visits[i] % n ? 1 : 0));
+      roundVisits_ += spec.newVisits;
+      queue_.push_back(spec);
+    }
+  }
+  return true;
+}
+
+void RootViews::Searches::endRound() {
+  //The round's candidates by their values, of equal values in the order of before: the better ones remain for the
+  //next round, as many as it has.
+  if(round_ + 1 >= (int)schedule_.size())
+    return;
+  const vector<Candidate>& candidates = results_.candidates;
+  std::stable_sort(considered_.begin(), considered_.end(), [&](size_t a, size_t b) {
+    return candidates[a].value > candidates[b].value;
+  });
+  considered_.resize(schedule_[round_ + 1].size());
+}
+
+double RootViews::Searches::seconds(double moveSeconds, double timeLeft) {
+  testAssert(current_ >= 0);
+  if(moveSeconds >= 1e20)
+    return 1e20;
+  timeLeft = std::max(0.0, timeLeft);
+  double seconds = moveSeconds * share_;
+  if(settings_.halving && specs_[current_].pass < 0) {
+    if(roundSeconds_ < 0.0)
+      roundSeconds_ = timeLeft / (double)((int)schedule_.size() - round_);
+    seconds = roundSeconds_ * (double)newVisits_ / (double)std::max((int64_t)1, roundVisits_);
+  }
+  return std::min(seconds, timeLeft);
 }
 
 bool RootViews::Searches::done(Search& search, Loc chosen) {
   testAssert(current_ >= 0);
+  //The caller's own search, whose settings for its next search done() sets: a pass's or a check's, not a kept tree's.
+  const bool own = specs_[current_].pass >= 0 || !settings_.halving;
   json out;
   const bool suc = analysisJson(search, report_, out);
   if(suc) {
-    if(current_ == 0 && views_.size() > 1)
+    if(current_ == 0 && views_.size() > 1) {
       search.fixedScoreCenter = search.recentScoreCenter;
+      scoreCenter_ = search.recentScoreCenter;
+    }
+    if(specs_[current_].pass >= 0)
+      own_ = &search;
     record(results_, search, out, chosen);
   }
   current_ = -1;
   if(!suc) {
-    search.diversityMoverIntoRoot = C_EMPTY;
+    if(own) {
+      search.diversityMoverIntoRoot = C_EMPTY;
+      search.diversityRewardBoard = nullptr;
+    }
     return false;
   }
-  //The next search, for its setting of the diversity term (abscls-e0gz, rootviews.h).
+  //The next search, for its setting of the diversity term (abscls-e0gz, rootviews.h): a check on the caller's search
+  //takes the root mover's term, and the reward of the child in the rule's view when it searches another view.
   prepareNext();
   prepared_ = true;
-  search.diversityMoverIntoRoot = upcoming_ >= (int)views_.size() ? rootPla_ : C_EMPTY;
+  if(own) {
+    const bool check = upcoming_ >= 0 && specs_[upcoming_].candidate >= 0 && !settings_.halving;
+    search.diversityMoverIntoRoot = check ? rootPla_ : C_EMPTY;
+    search.diversityRewardBoard = nullptr;
+    if(check) {
+      const Spec& spec = specs_[upcoming_];
+      const Child& child = children_[spec.candidate];
+      if(!child.views[spec.view].empty())
+        search.diversityRewardBoard = std::make_shared<const Board>(child.board);
+    }
+  }
   return true;
 }
 
@@ -252,16 +496,19 @@ bool RootViews::analysisJson(const Search& search, const Report& report, json& o
 //The analysis out of the current search, search, into results.
 void RootViews::Searches::record(Results& results, const Search& search, json& out, Loc chosen) const {
   results.numSearches++;
-  results.totalVisits += out["rootInfo"]["visits"].get<int64_t>();
+  const Spec& spec = specs_[current_];
+  const int64_t rootVisits = out["rootInfo"]["visits"].get<int64_t>();
+  if(spec.pass >= 0)
+    results.totalVisits += rootVisits;
   const int numViews = (int)views_.size();
   if(numViews == 1) {
     results.single = std::move(out);
     results.chosen = chosen;
     return;
   }
-  if(current_ < numViews) {
+  if(spec.pass >= 0) {
     //A pass: its best moves are candidates, and a move that two passes find is one candidate, by its child position.
-    const int i = current_;
+    const int i = spec.pass;
     int taken = 0;
     for(const json& info : out["moveInfos"]) {
       Loc loc;
@@ -276,7 +523,7 @@ void RootViews::Searches::record(Results& results, const Search& search, json& o
       auto found = results.byChild.find(child);
       if(found == results.byChild.end()) {
         results.byChild[child] = results.candidates.size();
-        results.candidates.push_back(Candidate{i, loc, ownMove(child), info, value, visits, json()});
+        results.candidates.push_back(Candidate{i, loc, ownMove(child), info, value, visits, json(), {}, 0, 0});
         continue;
       }
       Candidate& c = results.candidates[found->second];
@@ -297,19 +544,27 @@ void RootViews::Searches::record(Results& results, const Search& search, json& o
         json info = unvisitedMoveInfo(search, report_, loc, prior, out["rootInfo"]);
         const double value = moverSign_ * info["utility"].get<double>();
         const Loc own = ownMove(childHash(boards_[0], loc));
-        results.policyMove.push_back(Candidate{0, loc, own, std::move(info), value, 0, json()});
+        results.policyMove.push_back(Candidate{0, loc, own, std::move(info), value, 0, json(), {}, 0, 0});
       }
     }
     out["view"] = views_[i];
     results.passes.push_back(std::move(out));
     return;
   }
-  //A check: its values replace its candidate's, and its line follows the candidate's move.
-  Candidate& c = results.candidates[order_[current_ - numViews]];
-  c.check = out["rootInfo"];
-  c.value = moverSign_ * c.check["utility"].get<double>();
-  if(!out["moveInfos"].empty()) {
-    const json& best = out["moveInfos"][0];
+  //A child search (a check, or a search of the halving) in one view of the child: the child's values, those of its
+  //best view for the child's mover, replace its candidate's, and its line follows the candidate's move. A kept tree
+  //counts only its new visits.
+  Candidate& c = results.candidates[spec.candidate];
+  ChildSearch& childSearch = c.children[spec.view];
+  results.totalVisits += rootVisits - childSearch.visits;
+  childSearch.visits = rootVisits;
+  childSearch.rootInfo = out["rootInfo"];
+  childSearch.value = moverSign_ * childSearch.rootInfo["utility"].get<double>();
+  childSearch.best = out["moveInfos"].empty() ? json() : out["moveInfos"][0];
+  const int bestView = childValue(c, children_[spec.candidate].pla);
+  //A line of the rule's view: the child's moves of another view name other actions.
+  if(!c.children[bestView].best.is_null() && children_[spec.candidate].views[bestView].empty()) {
+    const json& best = c.children[bestView].best;
     json pv = json::array();
     pv.push_back(c.info["move"]);
     for(const json& move : best["pv"])
@@ -326,6 +581,24 @@ void RootViews::Searches::record(Results& results, const Search& search, json& o
       c.info[key] = std::move(byMove);
     }
   }
+}
+
+//The child's value from its searches: the best of its views' values for the child's mover, the highest when the root's
+//player moves again and the lowest when the opponent moves (of equal values, the first view). Returns that view.
+int RootViews::Searches::childValue(Candidate& c, Player childPla) const {
+  int best = -1;
+  for(int v = 0; v < (int)c.children.size(); v++) {
+    const ChildSearch& childSearch = c.children[v];
+    if(childSearch.rootInfo.is_null())
+      continue;
+    const double value = childSearch.value;
+    if(best < 0 || (childPla == rootPla_ ? value > c.children[best].value : value < c.children[best].value))
+      best = v;
+  }
+  testAssert(best >= 0);
+  c.check = c.children[best].rootInfo;
+  c.value = c.children[best].value;
+  return best;
 }
 
 //The move of the root's own view with that child, or NULL_LOC.
@@ -396,7 +669,24 @@ bool RootViews::Searches::respond(const Results& results, json& ret, Choice& cho
       order[i] = i;
     std::stable_sort(order.begin(), order.end(), byValue);
   }
-  else
+  if(settings_.halving && &candidates == &results.candidates) {
+    //KataGame fork (abscls-il4e.12): the halving's candidates of the last round first, by their values, and of a
+    //round that the budget ended, those with the round's most visits first. Then the candidates out after each
+    //earlier round, the latest round first, each by their values. A candidate whose child ends the game competes with
+    //the last round's.
+    auto ends = [&](size_t c) { return c < children_.size() && children_[c].ends; };
+    std::pair<int, int64_t> top(0, 0);
+    for(size_t c = 0; c < candidates.size(); c++)
+      if(!ends(c))
+        top = std::max(top, std::make_pair(candidates[c].round, candidates[c].roundVisits));
+    auto key = [&](size_t c) {
+      return ends(c) ? top : std::make_pair(candidates[c].round, candidates[c].roundVisits);
+    };
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+      return key(a) != key(b) ? key(a) > key(b) : candidates[a].value > candidates[b].value;
+    });
+  }
+  else if(!order_.empty())
     std::stable_sort(order.begin(), order.begin() + numFinalists_, byValue);
 
   json moveInfos = json::array();
@@ -408,15 +698,26 @@ bool RootViews::Searches::respond(const Results& results, json& ret, Choice& cho
     info["order"] = (int)i;
     if(!c.check.is_null()) {
       setValues(info, c.check);
-      info["checkVisits"] = c.check["visits"];
+      int64_t checkVisits = 0;
+      for(const ChildSearch& childSearch : c.children)
+        checkVisits += childSearch.visits;
+      info["checkVisits"] = checkVisits;
     }
+    if(settings_.halving)
+      info["round"] = c.round;
     nameMove(info, c.own, views_[c.pass]);
-    if(!c.check.is_null()) {
+    //Each child search's analysis, one for each view of the child that a search gave.
+    for(size_t v = 0; v < c.children.size(); v++) {
+      if(c.children[v].rootInfo.is_null())
+        continue;
       json check;
       check["move"] = info["move"];
       if(info.contains("view"))
         check["view"] = info["view"];
-      check["rootInfo"] = c.check;
+      const string& childView = children_[order[i]].views[v];
+      if(!childView.empty())
+        check["childView"] = childView;
+      check["rootInfo"] = c.children[v].rootInfo;
       checks.push_back(std::move(check));
     }
     moveInfos.push_back(std::move(info));
@@ -449,6 +750,70 @@ bool RootViews::Searches::respond(const Results& results, json& ret, Choice& cho
 void RootViews::resetSearchSettings(Search& search) {
   search.fixedScoreCenter = std::numeric_limits<double>::quiet_NaN();
   search.diversityMoverIntoRoot = C_EMPTY;
+  search.diversityRewardBoard = nullptr;
+}
+
+void RootViews::runSearch(Search& search, const Searches& searches, double seconds,
+                          const std::function<void()>* searchBegun, std::function<bool()>* shouldStopEarly) {
+  const SearchParams saved = search.searchParams;
+  search.searchParams.maxVisits = searches.visits();
+  search.searchParams.maxPlayouts = searches.newVisits();
+  search.searchParams.maxTime = seconds;
+  try {
+    search.runWholeSearch(searchBegun, shouldStopEarly, false, TimeControls(), 1.0);
+  }
+  catch(...) {
+    search.searchParams = saved;
+    throw;
+  }
+  search.searchParams = saved;
+}
+
+//KataGame fork (abscls-il4e.12): RootViews::search with the halving, for a cover of more views. Each search runs on
+//the bot's search (a pass) or on its kept tree (a child search) in this thread, while the bot does not search, with its
+//visits as a whole number. The budget is the visits of one search of the bot's limits times the search factor. Under
+//a time limit (the clock's or the params' maxTime), the move has one time: the clock's recommended time for the root
+//(TimeControls::getTime with the lag buffer, times overallocateTimeFactor, between the clock's least and most time,
+//then times the search factor, as Search::recomputeSearchTimeLimit gives it without its other adjustments), at most the
+//clock's most time for the move. The passes take their share of it, and each round of the halving an even share of
+//the time left for the rounds left (Searches::seconds). When the time ends, the move is the best by the values so far.
+static bool searchHalving(
+  Search& own, RootViews::Searches& searches, const Board& rootBoard, const BoardHistory& rootHist,
+  const TimeControls& tc, double searchFactor, const std::function<void()>& onSearchBegun,
+  std::function<bool()>& isStopped, json& ret, RootViews::Choice& choice
+) {
+  const SearchParams& params = own.searchParams;
+  const double cap = (double)((int64_t)1 << 62);
+  int64_t budget = std::min(params.maxVisits, params.maxPlayouts);
+  if(searchFactor != 1.0)
+    budget = (int64_t)ceil(std::min(cap, budget * searchFactor));
+  searches.setBudget(std::max((int64_t)1, budget));
+  double moveSeconds = params.maxTime < 1.0e12 ? params.maxTime * searchFactor : 1e20;
+  if(!tc.isEffectivelyUnlimitedTime()) {
+    double minTime, recommendedTime, maxTime;
+    tc.getTime(rootBoard, rootHist, params.lagBuffer, minTime, recommendedTime, maxTime);
+    const double recommended = std::max(minTime, std::min(maxTime, recommendedTime * params.overallocateTimeFactor));
+    moveSeconds = std::min(moveSeconds, std::min(maxTime, recommended * searchFactor));
+  }
+  ClockTimer timer;
+  for(int n = 0; searches.next(); n++) {
+    const double timeLeft = moveSeconds - timer.getSeconds();
+    if(n > 0 && moveSeconds < 1e20 && timeLeft <= 0.0)
+      break;
+    Search* search = searches.kept();
+    if(search == nullptr) {
+      search = &own;
+      own.setPosition(searches.pla(), searches.board(), searches.hist());
+    }
+    RootViews::runSearch(
+      *search, searches, searches.seconds(moveSeconds, timeLeft), n == 0 && onSearchBegun ? &onSearchBegun : nullptr,
+      &isStopped);
+    if(isStopped())
+      return false;
+    if(!searches.done(*search, Board::NULL_LOC))
+      return false;
+  }
+  return searches.result(ret, choice);
 }
 
 bool RootViews::search(
@@ -462,9 +827,14 @@ bool RootViews::search(
   //later one stops at once when stopped() is true.
   Search* search = bot->getSearchStopAndWait();
   const SettingsReset settingsReset{*search};
-  auto isStopped = [&stopped]() noexcept {
+  std::function<bool()> isStopped = [&stopped]() noexcept {
     return stopped && stopped();
   };
+  if(settings.halving && views.size() > 1) {
+    std::unique_ptr<Searches> searches(new Searches(rootBoard, rootHist, rootPla, views, settings, report));
+    return searchHalving(*search, *searches, rootBoard, rootHist, tc, searchFactor, onSearchBegun, isStopped, ret,
+                         choice);
+  }
   std::function<void()> stopIfEnded = [&]() noexcept {
     if(isStopped())
       bot->stopWithoutWait();

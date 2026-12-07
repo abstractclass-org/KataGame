@@ -19,6 +19,7 @@ PlaySettings::PlaySettings()
    reanalyzeUseOutcomeTargets(true),
    recordTreePositions(false),recordTreeThreshold(0),recordTreeTargetWeight(0.0f),
    rootViews(false),rootViewsPassShare(0.5),rootViewsCandidates(2),rootViewsFinalists(3),rootViewsCheapPasses(false),
+   rootViewsHalving(false),rootViewsChildViews(false),
    noResolveTargetWeights(false),
    allowResignation(false),resignThreshold(0.0),resignConsecTurns(1),
    forSelfPlay(false),
@@ -137,6 +138,8 @@ PlaySettings PlaySettings::loadForSelfplay(ConfigParser& cfg, bool isDistributed
     playSettings.rootViewsPassShare = rootViewSettings.passShare;
     playSettings.rootViewsCandidates = rootViewSettings.candidates;
     playSettings.rootViewsFinalists = rootViewSettings.finalists;
+    playSettings.rootViewsHalving = rootViewSettings.halving;  //KataGame fork (abscls-il4e.12)
+    playSettings.rootViewsChildViews = rootViewSettings.childViews;
   }
   //KataGame fork (abscls-lne9): a full search's passes at the cheap search's visits.
   playSettings.rootViewsCheapPasses =

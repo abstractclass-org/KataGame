@@ -86,6 +86,7 @@ Search::Search(const SearchParams& params, NNEvaluator* nnEval, NNEvaluator* hum
    recentScoreCenter(0.0),
    fixedScoreCenter(std::numeric_limits<double>::quiet_NaN()),
    diversityMoverIntoRoot(C_EMPTY),
+   diversityRewardBoard(nullptr),
    diversityTeamMember(-1),
    diversityTeamValues(),
    mirroringPla(C_EMPTY),
@@ -835,9 +836,11 @@ void Search::beginSearch(bool pondering) {
   //KataGame fork (2026-10-29): D counts P's moves from the root, so the root has no reward of its own. A root
   //promoted from a child (makeMove) still has the child's reward, and the recomputation below takes it out of its
   //stats. KataGame fork (abscls-e0gz): a search that continues P's search below P's move into its root
-  //(diversityMoverIntoRoot) gives its root that move's reward, as P's search gives it to the move's node.
+  //(diversityMoverIntoRoot) gives its root that move's reward, as P's search gives it to the move's node. KataGame fork
+  //(abscls-il4e.12): the reward of the child in the rule's view when the root is in another view (diversityRewardBoard).
   const double rootDiversityReward =
-    diversityWeight != 0.0 && diversityMoverIntoRoot != C_EMPTY ? computeDiversityRewardOfMove(rootBoard) : 0.0;
+    diversityWeight != 0.0 && diversityMoverIntoRoot != C_EMPTY
+      ? computeDiversityRewardOfMove(diversityRewardBoard != nullptr ? *diversityRewardBoard : rootBoard) : 0.0;
   if(rootNode != NULL)
     rootNode->diversityReward = rootDiversityReward;
 

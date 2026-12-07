@@ -1312,6 +1312,7 @@ struct GTPEngine {
   //answer names a move that the position's own view cannot name as play reads it (MOVE/VIEW), and resignation reads
   //the chosen move's value. The bot's tree does not carry over to the next move. ogsChatToStderr, delayMoveScale,
   //friendlyPass, cleanupBeforePass and the automatic avoid patterns, which read one search's tree, do not act here.
+  //KataGame fork (abscls-il4e.12): with rootViewsHalving, the searches share the move's one time (RootViews::search).
   void genMoveRootViews(
     Player pla,
     Logger& logger,

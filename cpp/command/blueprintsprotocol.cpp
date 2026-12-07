@@ -50,7 +50,8 @@
 // another in the slices, each with its share of the visits. The reply then has the candidates of every view by the
 // site's strings, and the root's values are the best candidate's, with no raw values. rootInfo gives the cover
 // ("views") and the searches. The policy and the ownership of such a search are the network's at the root in the
-// rule's view.
+// rule's view. With the settings' rootViewsHalving (abscls-il4e.12), the child searches of the halving follow the passes
+// in the slices, each on its kept tree, with its visits of the query's as a whole number.
 #include "../command/blueprintsprotocol.h"
 #include "../command/blueprintssite.h"
 
@@ -792,6 +793,8 @@ struct Running {
   std::shared_ptr<NNOutput> ruleEval;
   int64_t visits = 0;  // the query's
   SearchThread* thread = nullptr;  // the search in slices, or none when every search is done
+  // The Search of the search in slices: E.search, or a kept tree of the root's views' halving (searches->kept()).
+  Search* target = nullptr;
   int64_t maxVisits = 0, nonPlayoutVisits = 0, playouts = 0;  // its visits
   int64_t sliceVisits = 0;  // 0: by time
   double sliceSeconds = 0;
@@ -801,7 +804,7 @@ struct Running {
   // Its end ends its search in slices, and the settings of the root's views' searches (RootViews::resetSearchSettings).
   ~Running() {
     if(thread != nullptr) {
-      E.search->endManualSearch(*thread);
+      target->endManualSearch(*thread);
       delete thread;
     }
     RootViews::resetSearchSettings(*E.search);
@@ -972,7 +975,7 @@ json viewsReply(const Running& r, bool during) {
   // A pass of 1 visit (a small maxVisits) searches its root only, and finds no candidate: the reply then has the first
   // pass's policy move, with no visits (RootViews::Searches::result). It has none before the first pass's root has its
   // evaluation.
-  if(!r.searches->result(res, choice, r.thread != nullptr && r.playouts > 0 ? E.search : nullptr))
+  if(!r.searches->result(res, choice, r.thread != nullptr && r.playouts > 0 ? r.target : nullptr))
     return errorReply(q["id"], {"", "the search gave no analysis"});
   const int pvLen = analysisPVLen(q);
   // Each candidate's line from the root in the view that names its move ("view", else the root's own). No tree: each
@@ -1006,33 +1009,41 @@ int64_t shareOfVisits(int64_t visits, double share) {
   return (int64_t)std::ceil(std::min((double)((int64_t)1 << 62), visits * share));
 }
 
-// Begins a search in slices of E.search's root, with its share of the query's visits (1: all of them).
-void beginSlices(Running& r, double share) {
-  r.maxVisits = shareOfVisits(r.visits, share);
+// Begins a search in slices of target's root, to maxVisits visits: E.search's with its share of the query's visits
+// (1: all of them), or with the root's views' halving the search's own visits, counted with those of the tree that it
+// continues (a kept tree, RootViews::Searches::kept).
+void beginSlices(Running& r, Search* target, int64_t maxVisits) {
+  r.target = target;
+  r.maxVisits = maxVisits;
   r.playouts = 0;
-  E.search->beginSearch(false);
-  r.nonPlayoutVisits = E.search->getRootVisits();
-  r.thread = new SearchThread(0, *E.search);
+  target->beginSearch(false);
+  r.nonPlayoutVisits = target->getRootVisits();
+  r.thread = new SearchThread(0, *target);
 }
 
 // Begins the next search of the root's views (searches->next()) in slices. False when every search is done.
 bool beginNextView(Running& r) {
   if(!r.searches->next())
     return false;
+  if(r.searches->kept() != nullptr) {
+    beginSlices(r, r.searches->kept(), r.searches->visits());
+    return true;
+  }
   E.search->setPosition(r.searches->pla(), r.searches->board(), r.searches->hist());
-  beginSlices(r, r.searches->share());
+  const int64_t visits = r.searches->visits();
+  beginSlices(r, E.search, visits > 0 ? visits : shareOfVisits(r.visits, r.searches->share()));
   return true;
 }
 
 // Ends the search in slices at its visits. With the root's views, gives it to searches and begins the next one, if
 // any. False when the search gave no analysis.
 bool endSlices(Running& r) {
-  E.search->endManualSearch(*r.thread);
+  r.target->endManualSearch(*r.thread);
   delete r.thread;
   r.thread = nullptr;
   if(r.searches == nullptr)
     return true;
-  if(!r.searches->done(*E.search, Board::NULL_LOC))
+  if(!r.searches->done(*r.target, Board::NULL_LOC))
     return false;
   beginNextView(r);
   return true;
@@ -1056,7 +1067,7 @@ json runSlice() {
     if(r.sliceVisits > 0 ? done >= r.sliceVisits : (done >= 1 && timer.getSeconds() >= r.sliceSeconds))
       break;
     const double left = double(r.maxVisits - r.playouts - r.nonPlayoutVisits);
-    if(E.search->runSinglePlayout(*r.thread, left)) {
+    if(r.target->runSinglePlayout(*r.thread, left)) {
       r.playouts++;
       done++;
     }
@@ -1199,22 +1210,36 @@ json analyze(const json& q) {
   if(r->views.size() > 1)
     r->searches.reset(new RootViews::Searches(
       r->game->board, r->game->hist, r->game->pla(), r->views, E.rootViewSettings, analysisReport(q)));
+  if(r->searches != nullptr)
+    r->searches->setBudget(visits);  // the halving's: the query's visits
   if(slice == nullptr) {
     if(r->searches == nullptr) {
       E.search->runWholeSearch(r->game->pla());
       return analysisReply(*r, false);
     }
     bool suc = true;
+    ClockTimer timer;
     while(suc && r->searches->next()) {
-      E.search->setPosition(r->searches->pla(), r->searches->board(), r->searches->hist());
-      E.search->runWholeSearch(nullptr, nullptr, false, TimeControls(), r->searches->share());
-      suc = r->searches->done(*E.search, Board::NULL_LOC);
+      Search* target = r->searches->kept();
+      if(target == nullptr) {
+        target = E.search;
+        E.search->setPosition(r->searches->pla(), r->searches->board(), r->searches->hist());
+      }
+      if(r->searches->visits() > 0) {
+        // The halving: the search's own visits, and its share of maxTime (RootViews::Searches::seconds).
+        const double moveSeconds = maxTime < 1e12 ? maxTime : 1e20;
+        const double seconds = r->searches->seconds(moveSeconds, moveSeconds - timer.getSeconds());
+        RootViews::runSearch(*target, *r->searches, seconds, nullptr, nullptr);
+      }
+      else
+        E.search->runWholeSearch(nullptr, nullptr, false, TimeControls(), r->searches->share());
+      suc = r->searches->done(*target, Board::NULL_LOC);
     }
     return suc ? analysisReply(*r, false) : errorReply(q["id"], {"", "the search gave no analysis"});
   }
   RUN = r.release();
   if(RUN->searches == nullptr)
-    beginSlices(*RUN, 1.0);
+    beginSlices(*RUN, E.search, shareOfVisits(RUN->visits, 1.0));
   else
     beginNextView(*RUN);
   return runSlice();

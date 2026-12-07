@@ -36,6 +36,12 @@
 //     candidate's reward and P's term, a check of 1 visit has the value of its candidate's node of 1 visit in a pass
 //     and the value of the term's formula, and the end of the searches leaves the setting off. RootViews::search (the
 //     analysis engine's) answers with checks, and leaves the setting off at its end and when it stops during a check.
+//     KataGame fork (abscls-il4e.12): the halving's searches on the same positions, without and with the child's views,
+//     on the module's kept trees: each pass has P's term and no reward, and each child search, in each view of the
+//     child, P's term and the reward of the candidate's move on the child in the rule's view, also in a set view (the
+//     test counts those where the root's own board would give another reward). A child search of round 1 and 1 visit
+//     in the rule's view has the reward and the value of its candidate's node of 1 visit in a pass. The caller's
+//     search has the settings off at the end, and so has RootViews::search's bot.
 //   - the statistics of a node that several paths reach (abscls-shfz.11): the search keeps the reward of the path that
 //     created the node, so it counts the nodes whose statistics another path gives differently, and prints by how much
 //     the statistics and the rewards differ. A game's statistic can read what its position's hash leaves out (Tak's
@@ -944,6 +950,121 @@ static void searchesTest(
   counts.roots++;
 }
 
+//KataGame fork (abscls-il4e.12): what the checks of the halving covered.
+struct HalvingCounts {
+  int roots = 0;
+  int passes = 0;
+  int childSearches = 0;
+  int setViews = 0;  //child searches in a view other than the rule's
+  int rewardWouldDiffer = 0;  //of them, those whose root's own board gives another reward than the rule's view's
+  int compared = 0;  //child searches of round 1 and 1 visit compared with their candidate's node of 1 visit in a pass
+};
+
+//The halving's searches at p (RootViews::Settings::halving, with or without the child's views), with the manual
+//interface of Search and the module's kept trees: each pass has the term of P, the player to move, and no reward at its
+//root. Each child search, in each view of the child, has P's term and the reward of the candidate's move on the child
+//in the rule's view, also in a set view (where the root's own board can give another reward). A child search of round
+//1 and 1 visit in the rule's view has the value and the reward of its candidate's node of 1 visit in a pass. The
+//caller's search has the setting off at the end.
+static void halvingTest(
+  NNEvaluator* nnEval, Logger& logger, const Position& p, int member, double lambda,
+  const shared_ptr<const State>& state, bool childViews, const string& label, HalvingCounts& counts
+) {
+  const Player P = p.pla();
+  const double wP = signedWeight(P, lambda);
+  const vector<string> views = RootViews::cover(p.board);
+  Search own(params(1, member, lambda), nnEval, &logger, "testdiversitysearch halving " + label);
+  own.setDiversityState(state);
+  RootViews::Settings settings;
+  settings.halving = true;
+  settings.childViews = childViews;
+  settings.candidates = childViews ? 6 : 2;  //with the child's views, placements' children of several views too
+  //Passes of 4 visits (passShare 0.8 of 5 visits a view), as the checks' test above, and a round 1 of 1 visit each:
+  //the rest of the budget, a visit a view, is at most a visit for each candidate.
+  settings.passShare = 0.8;
+  RootViews::Searches searches(p.board, p.hist, P, views, settings, RootViews::Report());
+  searches.setBudget(5 * (int64_t)views.size());
+  struct Seen {
+    int64_t visits;
+    double reward;
+    double utility;
+    Board child;  //in the rule's view
+  };
+  map<Hash128, Seen> passChildren;
+  int childSearches = 0;
+  while(searches.next()) {
+    Search* target = searches.kept();
+    const bool isChild = target != nullptr;
+    if(!isChild) {
+      target = &own;
+      check(own.diversityMoverIntoRoot == C_EMPTY, label + ": a pass on the caller's search, without the setting");
+      own.setPosition(searches.pla(), searches.board(), searches.hist());
+    }
+    target->beginSearch(false);
+    {
+      SearchThread thread(0, *target);
+      int64_t done = target->getRootVisits();
+      while(done < searches.visits())
+        if(target->runSinglePlayout(thread, double(searches.visits() - done)))
+          done++;
+      target->endManualSearch(thread);
+    }
+    const SearchNode& root = *target->rootNode;
+    if(!isChild) {
+      counts.passes++;
+      check(target->diversityPla == P && root.diversityReward == 0.0, label + ": a pass of P's term, no reward");
+      //Each child by its position in each view of its cover, which a child search's root can have.
+      for(const Child& c: childrenOf(root)) {
+        Board child = searches.board();
+        BoardHistory hist = searches.hist();
+        hist.makeBoardMoveAssumeLegal(child, c.loc, P, NULL);
+        const Seen seen{visitsOf(*c.node), c.node->diversityReward, utilityOf(*c.node), child};
+        passChildren[childHash(searches.board(), c.loc)] = seen;
+        if(childViews && !hist.isGameFinished) {
+          for(const string& view : RootViews::cover(child)) {
+            Board viewed = child;
+            string why;
+            if(RootViews::setBoardView(viewed, view, why))
+              passChildren.insert({GameRules::hash(viewed.pos), seen});
+          }
+        }
+      }
+    }
+    else {
+      counts.childSearches++;
+      childSearches++;
+      const auto seen = passChildren.find(GameRules::hash(target->getRootBoard().pos));
+      check(seen != passChildren.end(), label + ": a child search's root is a child of a pass");
+      if(seen != passChildren.end()) {
+        const double reward = wP * moveRewardFor(*state, member, seen->second.child, P);
+        check(target->diversityPla == P && target->diversityMoverIntoRoot == P, label + ": a child search of P's term");
+        check(near(root.diversityReward, reward), label + ": a child search's root has the reward of the child in the "
+              "rule's view");
+        const bool setView = !GameInterface::viewText<GameRules>(target->getRootBoard().pos).empty();
+        if(setView) {
+          counts.setViews++;
+          if(!near(wP * moveRewardFor(*state, member, target->getRootBoard(), P), reward))
+            counts.rewardWouldDiffer++;
+        }
+        //A child search in the rule's view searches as below the candidate's node in a pass, where every node has the
+        //rule's view.
+        if(searches.round() == 1 && visitsOf(root) == 1 && seen->second.visits == 1 && !setView) {
+          check(root.diversityReward == seen->second.reward && near(utilityOf(root), seen->second.utility),
+                label + ": a child search of round 1 and 1 visit has its candidate's node's reward and value (" +
+                  Global::doubleToString(utilityOf(root)) + " vs " + Global::doubleToString(seen->second.utility) +
+                  ")");
+          counts.compared++;
+        }
+      }
+    }
+    check(searches.done(*target, Board::NULL_LOC), label + ": each search gives an analysis");
+  }
+  check(childSearches > 0, label + ": child searches after the passes");
+  check(own.diversityMoverIntoRoot == C_EMPTY && own.diversityRewardBoard == nullptr,
+        label + ": the caller's search has the setting off at the end");
+  counts.roots++;
+}
+
 int main(int argc, char** argv) {
   if(argc != 3 && argc != 4) {
     fprintf(stderr, "usage: testdiversitysearch MODEL MODEL_WITHOUT_HEAD [POSITIONS]\n");
@@ -1622,6 +1743,38 @@ int main(int argc, char** argv) {
       check(search->diversityMoverIntoRoot == C_EMPTY, "RootViews::search: the setting is off after a stop");
       printf("RootViews::search: a move with %d checks, and the setting off at its end and after a stop in a check\n",
              numChecks);
+    }
+
+    //KataGame fork (abscls-il4e.12): the halving, without and with the child's views, and RootViews::search with it.
+    HalvingCounts halving;
+    for(size_t i = 0; i < roots.size(); i++)
+      for(bool childViews : {false, true})
+        halvingTest(nnEval, logger, roots[i], member, lambda, state, childViews,
+                    "the halving at position " + Global::intToString((int)i) + (childViews ? " with child views" : ""),
+                    halving);
+    check(halving.compared > 0, "the halving: child searches of 1 visit compared");
+    check(halving.setViews > 0, "the halving: child searches in a set view");
+    printf("the halving: %d searches of roots, %d passes, %d child searches (%d in a set view, %d of them where the "
+           "root's own board gives another reward); %d child searches of round 1 and 1 visit have their candidate's "
+           "value in a pass\n", halving.roots, halving.passes, halving.childSearches, halving.setViews,
+           halving.rewardWouldDiffer, halving.compared);
+    if(!roots.empty()) {
+      const Position& p = roots[0];
+      AsyncBot bot(params(24, member, lambda), nnEval, &logger, "testdiversitysearch halving rootviews");
+      bot.setDiversityState(state);
+      Search* search = bot.getSearchStopAndWait();
+      RootViews::Settings settings;
+      settings.halving = true;
+      settings.childViews = true;
+      nlohmann::json ret;
+      RootViews::Choice choice;
+      const bool suc = RootViews::search(
+        &bot, p.board, p.hist, p.pla(), RootViews::cover(p.board), TimeControls(), 1.0, settings, RootViews::Report(),
+        std::function<void()>(), std::function<bool()>(), ret, choice);
+      check(suc && choice.loc != Board::NULL_LOC && !ret["checks"].empty(), "RootViews::search, halving: a move");
+      check(search->diversityMoverIntoRoot == C_EMPTY && search->diversityRewardBoard == nullptr &&
+              std::isnan(search->fixedScoreCenter),
+            "RootViews::search, halving: the settings are off at its end");
     }
   }
 

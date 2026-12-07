@@ -9,6 +9,7 @@
 #include "../core/threadsafequeue.h"
 #include "../dataio/trainingwrite.h"
 #include "../dataio/sgf.h"
+#include "../external/nlohmann_json/json.hpp"
 #include "../game/board.h"
 #include "../game/boardhistory.h"
 #include "../search/search.h"
@@ -339,6 +340,9 @@ namespace Play {
     Loc loc;           //the move, in that view
     int64_t visits;    //the visits of that search (its policy target's unreducedNumVisits)
     bool treeKept;     //whether the bot holds that search's tree
+    //KataGame fork (abscls-il4e.12): the response of the module's searches (RootViews::Searches: a cheap search's, or
+    //the halving's choice of a full search's view), else null
+    nlohmann::json response;
   };
   enum class RootViewsLimits { FULL, CHEAP, SIDE_POSITION };
   //bot searches board (in the rules' view, after hist, pla to move), whose cover must have a view other than the rules'
