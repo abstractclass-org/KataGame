@@ -1151,6 +1151,7 @@ add_executable(katago
   tests/testsearchcommon.cpp
   tests/testsearchnonn.cpp
   tests/testenclosurenn.cpp
+  tests/testazdbmatch.cpp
   tests/testsearch.cpp
   tests/testsearchv3.cpp
   tests/testsearchv8.cpp

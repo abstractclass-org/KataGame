@@ -191,7 +191,8 @@ static bool rgscAfterGame(
 //AZdb::NUM_MEMBERS, each game's members come from PSRO-NASH, each player's search plays its member
 //(SearchParams::diversityMember), only the chooser's rows train, and the league (the table of results, ψ, μ and σ)
 //lives in diversityStateFile, which a restart reads again. A game that starts from a state of RGSC's buffer, either
-//buffer, is member 0 against itself, and the league takes nothing from it (AZdb::restartMatch). Without it
+//buffer, is member 0 against itself (AZdb::restartMatch), and so by default is a game from the file of people's
+//positions or of hint positions. The league takes nothing from these exact starts (AZdb::startMatch). Without it
 //(diversityMembers = 1, the default), member 0 plays alone, as before.
 //- diversityStateFile: the league's file. diversitySeedFile: the seed of μ and σ (games/blueprints/runs/
 //  diversity_seed.json), needed while the league's file does not exist.
@@ -202,6 +203,14 @@ static bool rgscAfterGame(
 //- diversityGamesFile: a line for each written game, for the analysis (AZdb::gameRecord, and the game's start:
 //  rgsc_source as the rows' C74, and after a restart the member and side that produced its state, Rgsc::Entry).
 //  Default: OUTPUT_DIR/azdb-games.jsonl.
+//- diversityHumanStartsDrawMembers (abscls-hqyw.17): a game from the file of people's positions or of hint positions
+//  (Rgsc::SOURCE_HUMAN) takes PSRO-NASH's draw of its members, as a game from the normal start does, so that members 1
+//  to 4 play these positions too. Its chooser's rows train as in any game. The league still takes nothing from it, and
+//  a restart from RGSC's buffer stays member 0 against itself. false by default: member 0 against itself.
+//- diversityMember0TrainsAlways (abscls-hqyw.17): member 0's rows train in every game that member 0 plays, also where
+//  another member is the chooser (AZdb::trains), so that member 0 learns from its games against the other members.
+//  The chooser's rows train as before, and member 0's ψ still moves at its own sides as the chooser only. false by
+//  default: only the chooser's rows train.
 //- The search's λ of members 1 to 4 is the search parameter diversityLambda.
 struct AZdbSettings {
   bool enabled = false;
@@ -210,6 +219,8 @@ struct AZdbSettings {
   string gamesFile;
   double l0 = 0.0;
   double rewardScale = 1.0;
+  bool humanStartsDrawMembers = false;
+  bool member0TrainsAlways = false;
 
   static AZdbSettings load(ConfigParser& cfg, const string& outputDir, int inputsVersion) {
     AZdbSettings s;
@@ -236,6 +247,10 @@ struct AZdbSettings {
       if(!(s.rewardScale > 0.0))
         throw StringError("AZdb: diversityRewardScale is positive");
     }
+    if(cfg.contains("diversityHumanStartsDrawMembers"))
+      s.humanStartsDrawMembers = cfg.getBool("diversityHumanStartsDrawMembers");
+    if(cfg.contains("diversityMember0TrainsAlways"))
+      s.member0TrainsAlways = cfg.getBool("diversityMember0TrainsAlways");
     return s;
   }
 };
@@ -280,9 +295,9 @@ struct AZdbGamesLog {
   ofstream out;
 };
 
-//AZdb after a written game: the league takes the game's sides and result (nothing from a restart), the game's line
-//goes to the log of games with its start (the rows' rgscSource, and a restart's restartEntry), and every 50 games the
-//league is saved.
+//AZdb after a written game: the league takes the game's sides and result (nothing from an exact start), the game's
+//line goes to the log of games with its start (the rows' rgscSource, and a restart's restartEntry) and the players
+//whose rows train, and every 50 games the league is saved.
 static void azdbAfterGame(
   AZdb::League<GameEncoding>& league, const AZdbSettings& settings, AZdbGamesLog& gamesLog, const AZdb::Match& match,
   const FinishedGameData& gameData, const Rgsc::Entry& restartEntry, Logger& logger
@@ -308,6 +323,9 @@ static void azdbAfterGame(
   {
     nlohmann::json record = AZdb::gameRecord<GameEncoding>(match, end.rules.komi, firstScore, side);
     record["rgsc_source"] = gameData.rgscSource;
+    //KataGame fork (abscls-hqyw.17): whether each player's rows train (AZdb::trains), which the members and the
+    //chooser no longer tell alone under diversityMember0TrainsAlways.
+    record["trains"] = {gameData.diversityTrains[0], gameData.diversityTrains[1]};
     //A restart's producer. A start from the file of people's positions (rgsc_source 3) has none.
     if(Rgsc::fromBuffer(gameData.rgscSource)) {
       record["start_member"] = restartEntry.member;
@@ -485,6 +503,10 @@ int MainCmds::selfplay(const vector<string>& args) {
                  Global::doubleToString(azdbSettings.l0) + ", the reward's scale " +
                  Global::doubleToString(azdbSettings.rewardScale) + "; the league in " + azdbSettings.stateFile +
                  ", the games' lines in " + azdbSettings.gamesFile);
+    logger.write(string("AZdb: the starts from people's positions and hint positions are ") +
+                 (azdbSettings.humanStartsDrawMembers ? "drawn by the matchmaker" : "member 0 against itself") +
+                 "; member 0's rows train " +
+                 (azdbSettings.member0TrainsAlways ? "in every game that it plays" : "as the chooser only"));
   }
 
   //Done loading!
@@ -758,20 +780,24 @@ int MainCmds::selfplay(const vector<string>& args) {
         //KataGame fork (2026-10-29): AZdb. The matchmaker draws the game's members, and the game takes its copy of the
         //league's state. Two members play with two bots, one search each, and each search gets its member and the
         //copy. A game that starts from a state of RGSC's buffer is member 0 against itself (AZdb::restartMatch), and
-        //so is a game from the file of people's positions (2026-11-11, abscls-7ald): every exact start.
-        //Without AZdb nothing here draws or changes.
+        //so is a game from the file of people's positions or of hint positions (2026-11-11, abscls-7ald), unless
+        //diversityHumanStartsDrawMembers draws its members (abscls-hqyw.17). The league takes nothing from any exact
+        //start (AZdb::startMatch). Without AZdb nothing here draws or changes.
         const bool exactStarted = rgscSource != Rgsc::SOURCE_NONE;
         AZdb::Match azdbMatch;
         std::shared_ptr<const AZdb::State<GameEncoding>> azdbState;
         std::function<void(const MatchPairer::BotSpec&, Search*)> attach = rgscAttach;
         if(azdbLeague != NULL) {
-          azdbMatch = exactStarted ? AZdb::restartMatch() : azdbLeague->draw(thisLoopSeedRand);
+          const AZdb::Start start = !exactStarted ? AZdb::Start::NORMAL
+            : rgscSource == Rgsc::SOURCE_HUMAN ? AZdb::Start::PEOPLE : AZdb::Start::BUFFER;
+          azdbMatch = azdbLeague->draw(thisLoopSeedRand, start, azdbSettings.humanStartsDrawMembers);
           azdbState = azdbLeague->snapshot();
           botSpecB.botIdx = azdbMatch.members[Board::indexOfPlayer(P_BLACK)];
           botSpecW.botIdx = azdbMatch.members[Board::indexOfPlayer(P_WHITE)];
-          //Only the chooser's rows train (both players' in a game of the chooser against itself).
-          botSpecB.trains = botSpecB.botIdx == azdbMatch.chooser;
-          botSpecW.trains = botSpecW.botIdx == azdbMatch.chooser;
+          //The chooser's rows train (both players' in a game of the chooser against itself), and with
+          //diversityMember0TrainsAlways member 0's in every game (AZdb::trains).
+          botSpecB.trains = AZdb::trains(azdbMatch, Board::indexOfPlayer(P_BLACK), azdbSettings.member0TrainsAlways);
+          botSpecW.trains = AZdb::trains(azdbMatch, Board::indexOfPlayer(P_WHITE), azdbSettings.member0TrainsAlways);
           botSpecB.baseParams.diversityMember = botSpecB.botIdx;
           botSpecW.baseParams.diversityMember = botSpecW.botIdx;
           attach = [&rgscAttach, azdbState](const MatchPairer::BotSpec& spec, Search* search) {

@@ -374,17 +374,22 @@ struct Match {
   int chooserPlayer = 0;
   //The member of each of the rules' players.
   int members[2] = {0, 0};
-  //Whether the game starts from a state of RGSC's buffer, vanilla or swing (restartMatch).
-  bool restart = false;
+  //Whether the game starts from an exact state (Start): a restart from a state of RGSC's buffer, or a start from
+  //people's positions or a hint position. The league takes nothing from it but its count (League::finishGame).
+  bool exactStart = false;
 };
 
-//The match of a game that starts from a state of RGSC's buffer, either buffer (a departure from both papers: the
-//engine repository's games/blueprints/docs/research/diversity-players.md, "The matchmaker and one trainer"): member 0
-//against itself, with no draw (self-play takes it in place of League::draw). Member 0 is the chooser at both sides, so
-//its rows train at both. The league takes nothing from it (League::finishGame).
+//A game's start, as the matchmaker takes it (self-play's Rgsc::Source): the normal start (KataGo's early forks too), a
+//restart from a state of RGSC's buffer, vanilla or swing, or a start from the file of people's positions or the file
+//of hint positions (Rgsc::SOURCE_HUMAN).
+enum class Start { NORMAL, BUFFER, PEOPLE };
+
+//The match of a game from an exact start that the matchmaker does not draw (startMatch): member 0 against itself, with
+//no draw. Member 0 is the chooser at both sides, so its rows train at both. The league takes nothing from it
+//(League::finishGame).
 inline Match restartMatch() {
   Match match;
-  match.restart = true;
+  match.exactStart = true;
   return match;
 }
 
@@ -429,6 +434,29 @@ inline Match drawMatch(const Payoff& payoff, Rand& rand) {
   return match;
 }
 
+//The match of a game by its start (departures from both papers: the engine repository's
+//games/blueprints/docs/research/diversity-players.md, "The matchmaker and one trainer"). A game from the normal start
+//takes PSRO-NASH's draw (drawMatch). A restart from RGSC's buffer is member 0 against itself (restartMatch), because
+//RGSC's purpose goes to member 0. A start from people's positions or a hint position is member 0 against itself too,
+//or with peopleDraw (self-play's diversityHumanStartsDrawMembers, abscls-hqyw.17) takes PSRO-NASH's draw, so that
+//every member plays these positions. The league takes nothing from an exact start (Match::exactStart). A start that
+//does not draw takes nothing from rand.
+inline Match startMatch(const Payoff& payoff, Rand& rand, Start start, bool peopleDraw) {
+  if(start == Start::BUFFER || (start == Start::PEOPLE && !peopleDraw))
+    return restartMatch();
+  Match match = drawMatch(payoff, rand);
+  match.exactStart = start != Start::NORMAL;
+  return match;
+}
+
+//Whether the rows of the rules' player p train in a game of match: the chooser's, as in the paper's PSRO (both
+//players' in a game of the chooser against itself). With member0Trains (self-play's diversityMember0TrainsAlways,
+//abscls-hqyw.17), member 0's rows train too in every game that it plays, so that member 0 also learns from its games
+//against the other members. PSRO-NASH alone gives member 0 its games against itself only.
+inline bool trains(const Match& match, int p, bool member0Trains) {
+  return match.members[p] == match.chooser || (member0Trains && match.members[p] == 0);
+}
+
 //The statistics of a game's sides: side[p] gets, for each move of the rules' player p, the statistics of the
 //position after it from p's side (GameInterface: Diversity, before the normalization), N numbers each, one position
 //after another. A move's position is the one after the action that ends it, as for its reward (program/azdb.h).
@@ -457,11 +485,14 @@ void sideStatistics(const Positions& positions, int numActions, std::vector<doub
 //At each game's end (finishGame), with the game's own copy of ψ, μ and σ (snapshot, taken at its start):
 //- the chooser's ψ moves toward the mean φ of its player's positions, at each of the chooser's sides (both in a game
 //  against itself): ψ <- PSI_ALPHA ψ + (1 - PSI_ALPHA) mean φ, φ the statistics normalized with the game's copy.
-//  These are the positions of the rows that train;
+//  These are the positions of the chooser's rows, which train. Member 0's other sides, whose rows train with
+//  diversityMember0TrainsAlways (trains), do not move its ψ: ψ stays each member's estimate from its own games of
+//  PSRO-NASH;
 //- μ and σ move at each side of the game, every member's (the normalizer's update);
 //- the table adds the game's result, when the game has one.
-//A game that starts from a state of RGSC's buffer (restartMatch) changes none of them: ψ, μ and σ come from games
-//from the normal start only, and the table holds the results of the matchmaker's games. It counts as a game.
+//A game from an exact start (Match::exactStart: RGSC's restarts, and the starts from people's positions and hint
+//positions) changes none of them: ψ, μ and σ come from games from the normal start only, and the table holds the
+//results of the matchmaker's games from the normal start. It counts as a game.
 //The matchmaker draws among every member of the latent (NUM_MEMBERS).
 template<class E> class League {
  public:
@@ -488,24 +519,23 @@ template<class E> class League {
     return std::make_shared<const State<E>>(rows.data(), mean.data(), sd.data(), l0, rewardScale);
   }
 
-  //A game's members, by PSRO-NASH (drawMatch) on the table as it is. A game that starts from a state of RGSC's buffer
-  //takes restartMatch instead.
-  Match draw(Rand& rand) const {
+  //A game's members by its start (startMatch): PSRO-NASH's draw on the table as it is, or member 0 against itself.
+  Match draw(Rand& rand, Start start, bool peopleDraw) const {
     Payoff table;
     {
       std::lock_guard<std::mutex> lock(mutex);
       table = payoff;
     }
-    return drawMatch(table, rand);
+    return startMatch(table, rand, start, peopleDraw);
   }
 
   //A finished game: its match, its sides' statistics (sideStatistics), the game's copy of the state (snapshot), and
   //the first player's score (1 a win, 0.5 a draw, 0 a loss; NaN for a game without a result, which the table does
-  //not take). A restart (Match::restart) only counts. Returns the league's count of finished games, this one
-  //included.
+  //not take). A game from an exact start (Match::exactStart) only counts. Returns the league's count of finished
+  //games, this one included.
   int64_t finishGame(const Match& match, const std::vector<double> side[2], const State<E>& gameState,
                      double firstScore) {
-    if(match.restart) {
+    if(match.exactStart) {
       std::lock_guard<std::mutex> lock(mutex);
       return ++games;
     }

@@ -145,6 +145,9 @@ namespace Tests {
 
   //testbook.cpp
   void runBookTests();
+
+  //testazdbmatch.cpp (KataGame fork, abscls-hqyw.17)
+  void runAZdbMatchTests();
 }
 
 namespace TestCommon {

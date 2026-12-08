@@ -38,6 +38,9 @@ int MainCmds::runtests(const vector<string>& args) {
   ComputeElos::runTests();
   Base64::runTests();
   ThreadTest::runTests();
+  //KataGame fork (abscls-hqyw.17): AZdb's match of a game by its start, and the rows that train. They read no board,
+  //so they run before the Go board's tests, which a game's build does not pass (Go's locations).
+  Tests::runAZdbMatchTests();
 
   Tests::runBoardIOTests();
   Tests::runBoardBasicTests();
