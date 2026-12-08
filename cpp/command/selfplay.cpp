@@ -205,12 +205,13 @@ static bool rgscAfterGame(
 //  Default: OUTPUT_DIR/azdb-games.jsonl.
 //- diversityHumanStartsDrawMembers (abscls-hqyw.17): a game from the file of people's positions or of hint positions
 //  (Rgsc::SOURCE_HUMAN) takes PSRO-NASH's draw of its members, as a game from the normal start does, so that members 1
-//  to 4 play these positions too. Its chooser's rows train as in any game. The league still takes nothing from it, and
-//  a restart from RGSC's buffer stays member 0 against itself. false by default: member 0 against itself.
+//  to 4 play these positions too. Both players' rows train, as in member 0 against itself, so these starts keep every
+//  row (AZdb::trains). The league still takes nothing from it, and a restart from RGSC's buffer stays member 0 against
+//  itself. false by default: member 0 against itself.
 //- diversityMember0TrainsAlways (abscls-hqyw.17): member 0's rows train in every game that member 0 plays, also where
-//  another member is the chooser (AZdb::trains), so that member 0 learns from its games against the other members.
-//  The chooser's rows train as before, and member 0's ψ still moves at its own sides as the chooser only. false by
-//  default: only the chooser's rows train.
+//  another member is the chooser of a game from the normal start (AZdb::trains), so that member 0 learns from its
+//  games against the other members. The chooser's rows train as before, and member 0's ψ still moves at its own sides
+//  as the chooser only. false by default: only the chooser's rows train.
 //- The search's λ of members 1 to 4 is the search parameter diversityLambda.
 struct AZdbSettings {
   bool enabled = false;
@@ -794,8 +795,9 @@ int MainCmds::selfplay(const vector<string>& args) {
           azdbState = azdbLeague->snapshot();
           botSpecB.botIdx = azdbMatch.members[Board::indexOfPlayer(P_BLACK)];
           botSpecW.botIdx = azdbMatch.members[Board::indexOfPlayer(P_WHITE)];
-          //The chooser's rows train (both players' in a game of the chooser against itself), and with
-          //diversityMember0TrainsAlways member 0's in every game (AZdb::trains).
+          //The chooser's rows train (both players' in a game of the chooser against itself), with
+          //diversityMember0TrainsAlways member 0's in every game, and both players' in every exact start
+          //(AZdb::trains).
           botSpecB.trains = AZdb::trains(azdbMatch, Board::indexOfPlayer(P_BLACK), azdbSettings.member0TrainsAlways);
           botSpecW.trains = AZdb::trains(azdbMatch, Board::indexOfPlayer(P_WHITE), azdbSettings.member0TrainsAlways);
           botSpecB.baseParams.diversityMember = botSpecB.botIdx;

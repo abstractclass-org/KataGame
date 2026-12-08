@@ -706,7 +706,8 @@ member `Diversity` (above). A game without it gives every member the reward 0.
   only the chooser's rows train (`AZdb::trains`, `MatchPairer::BotSpec::trains`, `FinishedGameData::diversityTrains`):
   the other player's turns have the weight 0 before KataGo spreads the game's weight by surprise, and the row writer
   leaves out their rows and side positions. With `diversityMember0TrainsAlways`, member 0's rows train too in every
-  game that it plays. The league holds the table, each member's
+  game that it plays. A game from an exact start (below) trains both players' rows. The league holds the table, each
+  member's
   estimate of ψ and the statistics' normalization: the game threads share it, each game takes a copy at its start
   (`diversityState`), and `diversityStateFile` keeps it across restarts. A game from a state of RGSC's buffer, either
   buffer, is member 0 against itself (`AZdb::restartMatch`). So is a game from the file of people's positions or of

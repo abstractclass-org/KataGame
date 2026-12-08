@@ -449,12 +449,15 @@ inline Match startMatch(const Payoff& payoff, Rand& rand, Start start, bool peop
   return match;
 }
 
-//Whether the rows of the rules' player p train in a game of match: the chooser's, as in the paper's PSRO (both
-//players' in a game of the chooser against itself). With member0Trains (self-play's diversityMember0TrainsAlways,
-//abscls-hqyw.17), member 0's rows train too in every game that it plays, so that member 0 also learns from its games
-//against the other members. PSRO-NASH alone gives member 0 its games against itself only.
+//Whether the rows of the rules' player p train in a game of match (abscls-hqyw.17). A game from an exact start
+//(Match::exactStart) trains both players' rows: a restart's member 0 is the chooser at both sides, and a start from
+//people's positions or a hint position whose members the matchmaker drew keeps every row as member 0 against itself
+//did, the hint's search too. A game from the normal start trains the chooser's rows, as in the paper's PSRO (both
+//players' in a game of the chooser against itself). With member0Trains (self-play's diversityMember0TrainsAlways),
+//member 0's rows train too in every game that it plays, so that member 0 also learns from its games against the other
+//members. PSRO-NASH alone gives member 0 its games against itself only.
 inline bool trains(const Match& match, int p, bool member0Trains) {
-  return match.members[p] == match.chooser || (member0Trains && match.members[p] == 0);
+  return match.exactStart || match.members[p] == match.chooser || (member0Trains && match.members[p] == 0);
 }
 
 //The statistics of a game's sides: side[p] gets, for each move of the rules' player p, the statistics of the
