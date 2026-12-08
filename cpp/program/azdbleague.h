@@ -385,8 +385,8 @@ struct Match {
 enum class Start { NORMAL, BUFFER, PEOPLE };
 
 //The match of a game from an exact start that the matchmaker does not draw (startMatch): member 0 against itself, with
-//no draw. Member 0 is the chooser at both sides, so its rows train at both. The league takes nothing from it
-//(League::finishGame).
+//no draw. Member 0 is the chooser at both sides, and its rows train at both, as in every exact start (trains). The
+//league takes nothing from it (League::finishGame).
 inline Match restartMatch() {
   Match match;
   match.exactStart = true;
