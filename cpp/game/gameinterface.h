@@ -248,7 +248,17 @@
  *                           of komi. 0 for a game whose margins have no parity: the lead is the search's even komi, as
  *                           in KataGo for territory scoring. Default: KataGo's half point times SCORE_SCALE
  *                           (komiLeadStep).
- *   OWN_TARGETS             unsigned: the slots of TARGETS that the game computes itself (training_targets). It holds
+ *   EVEN_KOMI_IN_RANGE      bool: whether the even-komi search keeps its even komi in the komi range, ±
+ *                           NNPos::SCORE_TARGET_CAP (PlayUtils::evenKomiFromGuess). The search reads the win-loss value
+ *                           at a komi beyond the range at the range's end. With a value of exactly 0 there (a draw at
+ *                           the range's end), the bisection can end beyond the end, as far as the bracket's last
+ *                           offset. true clips the even komi to the range. Default: false, KataGo's search
+ *                           (evenKomiInRange).
+ *   LEAD_TARGET_CAP         double: the largest lead target of a row (C21), in points (leadTargetOfRow). The lead is
+ *                           the game's komi minus the even komi (PlayUtils::computeLead), so two komis of the range
+ *                           can be twice the range apart. Default: the score targets' cap, NNPos::SCORE_TARGET_CAP
+ *                           (leadTargetCap).
+ *   OWN_TARGETS            unsigned: the slots of TARGETS that the game computes itself (training_targets). It holds
  *                           every slot of TARGETS that is not one of the FRONT_TARGETS, and can hold those too: a game
  *                           whose pieces() do not give such a target computes it, and the front then leaves that slot
  *                           to the game. Default: TARGETS without the FRONT_TARGETS (ownTargets).
@@ -953,6 +963,8 @@ namespace encoding {
   GAMEINTERFACE_DETECT(HasKomiBracketStep, double, G::KOMI_BRACKET_STEP)
   GAMEINTERFACE_DETECT(HasKomiBracketLimit, double, G::KOMI_BRACKET_LIMIT)
   GAMEINTERFACE_DETECT(HasKomiLeadStep, double, G::KOMI_LEAD_STEP)
+  GAMEINTERFACE_DETECT(HasEvenKomiInRange, bool, G::EVEN_KOMI_IN_RANGE)
+  GAMEINTERFACE_DETECT(HasLeadTargetCap, double, G::LEAD_TARGET_CAP)
   GAMEINTERFACE_DETECT(HasOwnTargets, unsigned, std::integral_constant<unsigned, G::OWN_TARGETS>::value)
   GAMEINTERFACE_DETECT(HasExtendedSpatialInputs, int,
                        std::integral_constant<int, G::NUM_EXTENDED_SPATIAL_INPUTS>::value)
@@ -1180,6 +1192,8 @@ template<class E> constexpr bool checkEncoding() {
   if constexpr(HasKomiLeadStep<E>::value)
     static_assert(E::KOMI_LEAD_STEP >= 0.0 && E::KOMI_LEAD_STEP * 2 == (double)(long long)(E::KOMI_LEAD_STEP * 2),
                   "game interface, encoding part: KOMI_LEAD_STEP is 0, or whole or half points");
+  if constexpr(HasLeadTargetCap<E>::value)
+    static_assert(E::LEAD_TARGET_CAP > 0.0, "game interface, encoding part: LEAD_TARGET_CAP is positive");
   static_assert(HasExtendedSpatialInputs<E>::value == HasExtendedGlobalInputs<E>::value,
                 "game interface, encoding part: the game gives both NUM_EXTENDED_SPATIAL_INPUTS and "
                 "NUM_EXTENDED_GLOBAL_INPUTS, or neither");
@@ -1255,6 +1269,25 @@ template<class E> constexpr double komiLeadStep() {
     return E::KOMI_LEAD_STEP;
   else
     return 0.5 * E::SCORE_SCALE;
+}
+
+//Whether the even-komi search keeps its even komi in the komi range: the game's, else false, KataGo's search.
+template<class E> constexpr bool evenKomiInRange() {
+  if constexpr(encoding::HasEvenKomiInRange<E>::value)
+    return E::EVEN_KOMI_IN_RANGE;
+  else
+    return false;
+}
+
+//The largest lead target of a row, in points: the game's, else scoreTargetCap, the score targets' cap
+//(NNPos::SCORE_TARGET_CAP, which this header does not see).
+template<class E> constexpr double leadTargetCap(double scoreTargetCap) {
+  if constexpr(encoding::HasLeadTargetCap<E>::value) {
+    (void)scoreTargetCap;
+    return E::LEAD_TARGET_CAP;
+  }
+  else
+    return scoreTargetCap;
 }
 
 //The game's own training targets of a row (training_targets): none for a game without own targets. values holds

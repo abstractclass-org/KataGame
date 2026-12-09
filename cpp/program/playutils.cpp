@@ -368,17 +368,22 @@ double PlayUtils::getHackedLCBForWinrate(const Search* search, const AnalysisDat
   return lcb;
 }
 
-float PlayUtils::roundAndClipKomi(double unrounded, const Board& board) {
-  //Enclosure fork (owner, 2026-10-04): komi is clipped to the score target cap, the largest margin the score head
-  //represents (KataGo: KOMI_CLIP_RADIUS + board area, Go points). The rules' user range matches it.
-  static_assert(Rules::MAX_USER_KOMI == (float)NNPos::SCORE_TARGET_CAP, "komi range and score target cap differ");
-  (void)board;
-  float range = (float)NNPos::SCORE_TARGET_CAP;
+//KataGame fork: the komi clipped to [-range, range] and rounded to the half-point grid (roundAndClipKomi's, for a range
+//that evenKomiFromGuess gives).
+static float clipAndRoundKomi(double unrounded, float range) {
   if(unrounded < -range)
     unrounded = -range;
   if(unrounded > range)
     unrounded = range;
   return (float)(0.5 * round(2.0 * unrounded));
+}
+
+float PlayUtils::roundAndClipKomi(double unrounded, const Board& board) {
+  //Enclosure fork (owner, 2026-10-04): komi is clipped to the score target cap, the largest margin the score head
+  //represents (KataGo: KOMI_CLIP_RADIUS + board area, Go points). The rules' user range matches it.
+  static_assert(Rules::MAX_USER_KOMI == (float)NNPos::SCORE_TARGET_CAP, "komi range and score target cap differ");
+  (void)board;
+  return clipAndRoundKomi(unrounded, (float)NNPos::SCORE_TARGET_CAP);
 }
 
 static SearchParams getNoiselessParams(const SearchParams& oldParams, int64_t numVisits) {
@@ -529,21 +534,19 @@ static bool getNaiveEvenKomiHelper(
   }
 
   //Try a small window and do a binary search
-  //KataGame fork: the window grows by the game's bracket (evenKomiOffset).
-  auto evalWinLoss = [&](double delta) {
-    double newKomi = hist.rules.komi + delta;
-    double winLoss = evalKomi(scoreWLCache,botB,botW,board,hist,pla,numVisits,otherGameProps,PlayUtils::roundAndClipKomi(newKomi,board)).second;
-    // cout << "Delta " << delta << " wr " << winLoss << endl;
+  //KataGame fork: the window grows by the game's bracket (evenKomiOffset), from the guess, the komi now. The values
+  //are at the komis that the front plays (roundAndClipKomi), and the game can keep the even komi in that range
+  //(evenKomiFromGuess).
+  auto evalWinLoss = [&](float komi) {
+    double winLoss = evalKomi(scoreWLCache,botB,botW,board,hist,pla,numVisits,otherGameProps,komi).second;
     return winLoss;
   };
-  double finalDelta;
-  const bool found = PlayUtils::evenKomiOffset(
-    evalWinLoss, GameInterface::komiBracketStep<GameEncoding>(), GameInterface::komiBracketLimit<GameEncoding>(),
-    GameInterface::komiBracketEndIsEven<GameEncoding>(), finalDelta
+  double newKomi;
+  const bool found = PlayUtils::evenKomiFromGuess(
+    evalWinLoss, hist.rules.komi, NNPos::SCORE_TARGET_CAP, GameInterface::komiBracketStep<GameEncoding>(),
+    GameInterface::komiBracketLimit<GameEncoding>(), GameInterface::komiBracketEndIsEven<GameEncoding>(),
+    GameInterface::evenKomiInRange<GameEncoding>(), newKomi
   );
-
-  double newKomi = hist.rules.komi + finalDelta;
-  // cout << "Final " << finalDelta << " " << newKomi << endl;
 
   hist.setKomi(oldKomi);
   evenKomi = newKomi;
@@ -625,6 +628,23 @@ bool PlayUtils::evenKomiOffset(
     finalDelta = lowerDelta + (upperDelta - lowerDelta) * (0-lowerWinLoss) / (upperWinLoss-lowerWinLoss);
   delta = finalDelta;
   return true;
+}
+
+bool PlayUtils::evenKomiFromGuess(
+  const std::function<double(float)>& winLossAtKomi, float guess, double range, double step, double limit,
+  bool endIsEven, bool inRange, double& evenKomi
+) {
+  auto winLossAt = [&](double delta) { return winLossAtKomi(clipAndRoundKomi(guess + delta, (float)range)); };
+  double delta;
+  const bool found = evenKomiOffset(winLossAt, step, limit, endIsEven, delta);
+  evenKomi = guess + delta;
+  //A value of exactly 0 at the range's end holds for every komi beyond it, which the front plays at the end. The
+  //bisection takes a value of 0 as the upper side. So at the lower end, its upper side moves down into that plateau,
+  //and it ends next to the bracket's last offset, which can be beyond the end (KataGo's search). The even komi is then
+  //the end.
+  if(inRange)
+    evenKomi = std::max(-range, std::min(range, evenKomi));
+  return found;
 }
 
 bool PlayUtils::adjustKomiToEven(

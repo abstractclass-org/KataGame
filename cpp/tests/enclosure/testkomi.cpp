@@ -19,6 +19,13 @@
 //   and the test prints the values that it reads. Beyond the limit, and on curves that keep their sign, the rule
 //   decides: KataGo's takes the far end as the even komi after the bisection. The other finds no even komi, and stops
 //   after the bracket's offsets.
+// - The even komi from the search's guess (PlayUtils::evenKomiFromGuess), over the komis that the front plays, against
+//   the search before abscls-shfz.48 (oldEvenKomi, a copy), on a sweep of curves with a value of exactly 0 at each of
+//   the bracket's offsets and at each end of the range: Blueprints' search gives the same results, bit for bit, and
+//   Tak's (EVEN_KOMI_IN_RANGE) differs only where the old result was beyond the range, which it clips. Then the lead
+//   target of a row (leadTargetOfRow) up to the game's cap (LEAD_TARGET_CAP). In Tak's build, the search on finished
+//   Tak positions: a road gives no even komi, a flat count its tie komi (at either end of the range too, in the range),
+//   a flat lead beyond the range none, and a draw by the 50-ply rule ends the bisection at once.
 // - The draws of the komi (play.cpp's GameInitializer), against the shares that the config gives them: each mean, each
 //   spread, the whole komis, the evened games, each komi and the komis up to each, within the binomial interval that
 //   leaves out 1e-7 on each side. Every komi is on the half-point grid.
@@ -49,6 +56,7 @@
 #include "../../core/config_parser.h"
 #include "../../core/logger.h"
 #include "../../core/rand.h"
+#include "../../dataio/trainingwrite.h"
 #include "../../game/boardhistory.h"
 #include "../../neuralnet/nninputs.h"
 #include "../../program/play.h"
@@ -87,8 +95,9 @@ static_assert(GameInterface::komiBracketStep<OwnBracket>() == 6.0 &&
 
 //The even-komi search of each game of KataGame: its bracket's first offset and limit, whether the bracket's end counts
 //as the even komi, and the lead's step. Blueprints' scores reach thousands of points, and its margins have no parity.
-//Tak's margins have no parity either, and it keeps KataGo's bracket and rule. The other games, and the games of the
-//tests, give none of these, so they keep KataGo's bracket and rule, and KataGo's lead step times SCORE_SCALE.
+//Tak's margins have no parity either: its bracket is the komi's grid of half a flat up to its komi range of 15 flats.
+//The other games, and the games of the tests, give none of these, so they keep KataGo's bracket and rule, and
+//KataGo's lead step times SCORE_SCALE.
 static bool pinnedSearch(double& step, double& limit, bool& endIsEven, double& leadStep) {
   if(strcmp(GameRules::NAME, "blueprints") == 0) {
     step = 20.0;
@@ -97,17 +106,36 @@ static bool pinnedSearch(double& step, double& limit, bool& endIsEven, double& l
     leadStep = 0.0;
     return true;
   }
+  if(strcmp(GameRules::NAME, "tak") == 0) {
+    step = 0.5;
+    limit = 15.0;
+    endIsEven = false;
+    leadStep = 0.0;
+    return true;
+  }
   if(strcmp(GameRules::NAME, "enclosure") == 0 || strcmp(GameRules::NAME, "connect4") == 0 ||
-     strcmp(GameRules::NAME, "tak") == 0 || strcmp(GameRules::NAME, "endings") == 0 ||
-     strcmp(GameRules::NAME, "slides") == 0) {
+     strcmp(GameRules::NAME, "endings") == 0 || strcmp(GameRules::NAME, "slides") == 0) {
     step = 1.0;
     limit = 32.0;
     endIsEven = true;
-    leadStep = strcmp(GameRules::NAME, "enclosure") == 0 ? 6.0 : strcmp(GameRules::NAME, "tak") == 0 ? 0.0 : 0.5;
+    leadStep = strcmp(GameRules::NAME, "enclosure") == 0 ? 6.0 : 0.5;
     return true;
   }
   return false;
 }
+
+//Whether each game keeps its even komi in the komi range, and its lead target's cap: Tak's even komi stays in its range
+//of ±15 flats, and its lead reaches 30 flats, from one end of the range to the other. The other games keep KataGo's
+//search and the score targets' cap.
+static void pinnedLead(bool& inRange, double& leadCap) {
+  const bool tak = strcmp(GameRules::NAME, "tak") == 0;
+  inRange = tak;
+  leadCap = tak ? 30.0 : NNPos::SCORE_TARGET_CAP;
+}
+static_assert(!GameInterface::evenKomiInRange<NoBracket>() && !GameInterface::evenKomiInRange<OwnBracket>() &&
+                GameInterface::leadTargetCap<NoBracket>(1234.5) == 1234.5 &&
+                GameInterface::leadTargetCap<OwnBracket>(1234.5) == 1234.5,
+              "KataGo's even komi, beyond the range too, and the score targets' cap, by default");
 
 //KataGo's last stage of the even-komi search, as playutils.cpp had it before the game's bracket (getNaiveEvenKomiHelper,
 //from "Grow window outward"), with winLossAt in place of evalWinLoss.
@@ -383,6 +411,280 @@ static void checkBracket() {
   }
   printf("curves that keep their sign up to the limit, on KataGo's bracket and the game's: the far end under both "
          "rules, an even komi under KataGo's, and no even komi under the other, after the bracket's offsets\n");
+}
+
+//The komi that the front plays, in a komi range of ±range: playutils.cpp's roundAndClipKomi, a copy.
+static float frontKomi(double komi, double range) {
+  const float r = (float)range;
+  if(komi < -r)
+    komi = -r;
+  if(komi > r)
+    komi = r;
+  return (float)(0.5 * round(2.0 * komi));
+}
+
+//The last stage of the even-komi search from its guess as getNaiveEvenKomiHelper had it before abscls-shfz.48, a copy:
+//the guess plus evenKomiOffset's offset, over the values at the komis that the front plays.
+static bool oldEvenKomi(const function<double(float)>& winLossAtKomi, float guess, double range, double step,
+                        double limit, bool endIsEven, double& evenKomi) {
+  double delta;
+  const bool found = PlayUtils::evenKomiOffset(
+    [&](double d) { return winLossAtKomi(frontKomi(guess + d, range)); }, step, limit, endIsEven, delta
+  );
+  evenKomi = guess + delta;
+  return found;
+}
+
+//An even-komi search: its komi range, bracket and rule, and whether it keeps its even komi in the range.
+struct KomiSearch {
+  string name;
+  double range, step, limit;
+  bool endIsEven, inRange;
+};
+
+//The counts of a sweep of evenKomiFromGuess against the search before abscls-shfz.48 (oldEvenKomi).
+struct SweepCounts {
+  int guesses = 0, cases = 0, zeroPoints = 0, differences = 0, oldBeyond = 0, oldBeyondFound = 0, found = 0;
+};
+
+//The sweep of one search: from guesses at both ends of the range and around 0, the win-loss curves of the komi k
+//that the old search reads:
+//- testkomi's curves of checkBracket, around the guess: KataGo's curves (each crossing, width and wobble) scaled from
+//  KataGo's limit of 32 to the search's, the crossings of the game's bracket, and the curves that keep their sign;
+//- curves with a value of exactly 0 at a point z: z is the guess, each of the bracket's offsets on both sides (its
+//  ends among them), and each end of the range. At z: a step with one 0, a 0 for each k <= z, a 0 for each k >= z, a
+//  plateau of 0 two steps wide on each side, a tanh, and a falling step;
+//- flat curves at -1, -0.5, 0, 0.5 and 1.
+//Each case runs both searches. With inRange, a difference must be an old result beyond the range, which the new one
+//clips to it. Without it, the two must be the same, bit for bit.
+static SweepCounts sweepEvenKomi(const KomiSearch& s) {
+  SweepCounts n;
+  const double R = s.range, L = s.limit;
+  vector<double> guesses;
+  for(double x : {-R, -R + 0.5, -R + 1.0, -R + 3.0, -R + 0.2 * L, -R + 0.4 * L, -R + 0.5 * L, -R + 0.5667 * L,
+                  -R + L - 0.5, -R + L, -R + L + 0.5, -0.5, 0.0, 0.5, 0.3 * L, R - L - 0.5, R - L, R - 0.4 * L,
+                  R - 0.5, R}) {
+    const double g = frontKomi(x, R);
+    if(find(guesses.begin(), guesses.end(), g) == guesses.end())
+      guesses.push_back(g);
+  }
+  n.guesses = (int)guesses.size();
+  auto sgn = [](double v) noexcept { return v > 0 ? 1.0 : v < 0 ? -1.0 : 0.0; };
+  for(double g : guesses) {
+    vector<function<double(double)>> curves;
+    const double scale = L / 32.0;
+    for(double c = -40.0; c <= 40.0; c += 0.25)
+      for(double w : {0.3, 3.0, 30.0})
+        for(double wobble : {0.0, 0.3})
+          curves.push_back([=](double k) noexcept {
+            return tanh(((k - g) / scale - c) / w) + wobble * sin(7.0 * (k - g) / scale);
+          });
+    for(double c : {0.25, -5.5, 37.25, 299.5, -1234.5, 2999.5, -2999.75, 3500.0, -3500.0}) {
+      const double at = c * L / 3000.0;
+      curves.push_back([=](double k) noexcept { return tanh((k - g - at) / (L / 6.0)); });
+    }
+    curves.push_back([=](double k) noexcept { return tanh((k - g - 1.25 * L) / L); });
+    curves.push_back([=](double k) noexcept { return tanh((k - g + 1.25 * L) / L); });
+    vector<double> zeros = {g, R, -R};
+    for(double offset = s.step; ; offset = min(2.0 * offset, L)) {
+      zeros.push_back(g + offset);
+      zeros.push_back(g - offset);
+      if(offset >= L)
+        break;
+    }
+    n.zeroPoints += (int)zeros.size();
+    for(double z : zeros) {
+      curves.push_back([=](double k) noexcept { return sgn(k - z); });
+      curves.push_back([=](double k) noexcept { return k <= z ? 0.0 : 1.0; });
+      curves.push_back([=](double k) noexcept { return k >= z ? 0.0 : -1.0; });
+      curves.push_back([=](double k) noexcept { return fabs(k - z) <= 2.0 * s.step ? 0.0 : sgn(k - z); });
+      curves.push_back([=](double k) noexcept { return tanh((k - z) / (L / 6.0)); });
+      curves.push_back([=](double k) noexcept { return -sgn(k - z); });
+    }
+    for(double flat : {-1.0, -0.5, 0.0, 0.5, 1.0})
+      curves.push_back([=](double) noexcept { return flat; });
+    for(const auto& f : curves) {
+      const auto atKomi = [&](float komi) { return f(komi); };
+      double before, after;
+      const bool foundBefore = oldEvenKomi(atKomi, (float)g, R, s.step, L, s.endIsEven, before);
+      const bool foundAfter =
+        PlayUtils::evenKomiFromGuess(atKomi, (float)g, R, s.step, L, s.endIsEven, s.inRange, after);
+      n.cases++;
+      n.found += foundAfter ? 1 : 0;
+      const bool beyond = before < -R || before > R;
+      n.oldBeyond += beyond ? 1 : 0;
+      n.oldBeyondFound += foundBefore && beyond ? 1 : 0;
+      check(foundBefore == foundAfter, s.name + ": the same found as before");
+      if(before == after)
+        continue;
+      n.differences++;
+      check(s.inRange && beyond && after == max(-R, min(R, before)),
+            s.name + ": a result that differs from before is an old one beyond the range, clipped to it (guess " +
+              to_string(g) + ", before " + to_string(before) + ", after " + to_string(after) + ")");
+    }
+  }
+  printf("%s: %d guesses, %d cases, %d points with a value of exactly 0 (the guess, each bracket offset on both "
+         "sides, the range's ends), %d with an even komi; old results beyond the range: %d, %d of them with an even "
+         "komi; differences from before: %d\n",
+         s.name.c_str(), n.guesses, n.cases, n.zeroPoints, n.found, n.oldBeyond, n.oldBeyondFound, n.differences);
+  return n;
+}
+
+//The even komi from the search's guess (PlayUtils::evenKomiFromGuess): Blueprints' search the same as before, Tak's in
+//its range, and the build's game's search as GameInterface gives it. Then the lead target's cap of a row.
+static void checkEvenKomiInRange() {
+  bool inRange = false;
+  double leadCap = 0.0;
+  pinnedLead(inRange, leadCap);
+  check(GameInterface::evenKomiInRange<GameEncoding>() == inRange, "the game's even komi in the range, or not");
+  check(GameInterface::leadTargetCap<GameEncoding>(NNPos::SCORE_TARGET_CAP) == leadCap, "the game's lead target cap");
+
+  //Blueprints' range: (67 x 67 + 60) x 20 points, NNPos::SCORE_TARGET_CAP of its build.
+  const KomiSearch blueprints = {
+    "Blueprints' search (20 to 3000 points, range 90980)", 90980.0, 20.0, 3000.0, false, false
+  };
+  if(strcmp(GameRules::NAME, "blueprints") == 0)
+    check(NNPos::SCORE_TARGET_CAP == blueprints.range, "Blueprints' komi range");
+  const SweepCounts b = sweepEvenKomi(blueprints);
+  check(b.differences == 0, "Blueprints' search: the same results as before");
+  const KomiSearch tak = {"Tak's search (0.5 to 15 flats, range 15, in the range)", 15.0, 0.5, 15.0, false, true};
+  const SweepCounts t = sweepEvenKomi(tak);
+  check(t.differences > 0 && t.differences == t.oldBeyond, "Tak's search: each old result beyond the range, clipped");
+  double step = 0.0, limit = 0.0, leadStep = 0.0;
+  bool endIsEven = false;
+  if(pinnedSearch(step, limit, endIsEven, leadStep)) {
+    const KomiSearch game = {
+      string("the build's game, ") + GameRules::NAME, NNPos::SCORE_TARGET_CAP,
+      GameInterface::komiBracketStep<GameEncoding>(), GameInterface::komiBracketLimit<GameEncoding>(),
+      GameInterface::komiBracketEndIsEven<GameEncoding>(), GameInterface::evenKomiInRange<GameEncoding>()
+    };
+    const SweepCounts g = sweepEvenKomi(game);
+    check(inRange || g.differences == 0, "the build's game: KataGo's even komi, the same as before");
+  }
+
+  //The lead target of a row (leadTargetOfRow): the lead up to the cap, and the cap beyond it, on both sides.
+  const float cap = (float)leadCap;
+  for(float lead : {0.0f, 20.0f, -20.0f, 0.5f * cap, cap, -cap, cap + 0.5f, -cap - 0.5f, 3.0f * cap, -3.0f * cap}) {
+    const float expected = lead > cap ? cap : lead < -cap ? -cap : lead;
+    check(leadTargetOfRow(lead) == expected, "the lead target of a lead of " + to_string(lead));
+  }
+  printf("the lead target of a row: up to %g points on each side (the score targets' cap: %g); a lead of 20 gives "
+         "%g\n", (double)cap, NNPos::SCORE_TARGET_CAP, (double)leadTargetOfRow(20.0f));
+}
+
+//A number as printf's %g gives it.
+static string number(double x) {
+  char text[32];
+  snprintf(text, sizeof(text), "%g", x);
+  return text;
+}
+
+//White's win-loss value of a finished position at the komi: the rules' result (GameInterface::gameEnd), a win 1, a
+//loss -1, a draw 0. A search of the position reads that value.
+static double finishedValue(const GameRules::Position& p, double komi) {
+  const GameInterface::GameEnd end = GameInterface::gameEnd<GameRules>(p, komi);
+  return end.result < 0 ? 1.0 : end.result > 0 ? -1.0 : 0.0;
+}
+
+//A Tak position of 6 x 6 in TPS: rows from the top rank, squares from the a-file, then the rest of the text.
+static string takTps(const function<string(int, int)>& square, const string& rest) {
+  string tps;
+  for(int y = 5; y >= 0; y--) {
+    for(int x = 0; x < 6; x++)
+      tps += (x > 0 ? "," : "") + square(x, y);
+    if(y > 0)
+      tps += "/";
+  }
+  return tps + " " + rest;
+}
+
+//A full board of 6 x 6 that no road crosses: the walls on the c- and f-files and on the 3rd and 6th ranks part the
+//other 16 squares into four blocks of 2 x 2. The blocks hold the flats (and a capstone) in order from the top rank,
+//the walls are of one colour, and with whiteRoad White's flats fill the first rank (a road across it).
+static string takFull(const vector<string>& blocks, const string& wall, bool whiteRoad) {
+  size_t next = 0;
+  return takTps([&](int x, int y) -> string {
+    if(whiteRoad && y == 0)
+      return "1";
+    if(x % 3 == 2 || y % 3 == 2)
+      return wall;
+    return next < blocks.size() ? blocks[next++] : string("1");
+  }, "1 19");
+}
+
+//The bracket on Tak's positions, each finished, so that the rules give its win-loss value at each komi: from each guess
+//on the half-flat grid of the range, a road gets no even komi and so no lead target. A flat count gets its tie komi, if
+//that komi is within the bracket's limit of the guess, also at either end of the range, where the old search could end
+//beyond it. A flat lead beyond the range gets no even komi. A draw by the 50-ply rule is 0 at every komi: the bisection
+//ends at once, after the first offset, at the middle of its window, the guess minus a quarter flat.
+static void checkTakPositions() {
+  if(strcmp(GameRules::NAME, "tak") != 0) {
+    printf("Tak's positions: the build plays %s, not Tak\n", GameRules::NAME);
+    return;
+  }
+  auto blocks = [](int black, int white, const string& cap) {
+    vector<string> b(black, "2");
+    b.insert(b.end(), white, "1");
+    if(!cap.empty())
+      b.push_back(cap);
+    return b;
+  };
+  const double R = NNPos::SCORE_TARGET_CAP;
+  struct Named {
+    string name, tps;
+    bool hasEven;
+    double even;
+  };
+  const vector<Named> positions = {
+    {"a road across the first rank", takFull(blocks(12, 0, ""), "1S", true), false, 0.0},
+    {"Black's flats by 15, a tie at komi -15", takFull(blocks(15, 0, "1C"), "1S", false), true, -15.0},
+    {"White's flats by 15, a tie at komi 15", takFull(blocks(0, 15, "2C"), "2S", false), true, 15.0},
+    {"Black's flats by 3", takFull(blocks(9, 6, "1C"), "1S", false), true, -3.0},
+    {"White's flats by 1", takFull(blocks(7, 8, "2C"), "2S", false), true, 1.0},
+    {"Black's flats by 16, beyond the range", takFull(blocks(16, 0, ""), "1S", false), false, 0.0},
+    {"a draw by the 50-ply rule", "x6/x6/x6/x6/x6/2,1,x4 1 27 50", false, 0.0},
+  };
+  const double step = GameInterface::komiBracketStep<GameEncoding>();
+  const double limit = GameInterface::komiBracketLimit<GameEncoding>();
+  const bool endIsEven = GameInterface::komiBracketEndIsEven<GameEncoding>();
+  const bool inRange = GameInterface::evenKomiInRange<GameEncoding>();
+  for(const Named& named : positions) {
+    GameRules::Position p;
+    string why;
+    if(!GameRules::parse_position(named.tps, p, why)) {
+      check(false, named.name + ": the position parses (" + why + ")");
+      continue;
+    }
+    const bool fifty = named.name.find("50-ply") != string::npos;
+    const GameInterface::GameEnd end = GameInterface::gameEnd<GameRules>(p, named.even);
+    check(GameRules::terminal(p), named.name + ": the game is over");
+    int found = 0, guesses = 0, oldBeyond = 0;
+    string results;
+    for(double g = -R; g <= R; g += 0.5) {
+      guesses++;
+      const auto atKomi = [&](float komi) { return finishedValue(p, komi); };
+      double evenKomi, before;
+      const bool even = PlayUtils::evenKomiFromGuess(atKomi, (float)g, R, step, limit, endIsEven, inRange, evenKomi);
+      oldEvenKomi(atKomi, (float)g, R, step, limit, endIsEven, before);
+      oldBeyond += even && (before < -R || before > R) ? 1 : 0;
+      found += even ? 1 : 0;
+      const string at = named.name + ", from a guess of " + to_string(g);
+      check(!even || (evenKomi >= -R && evenKomi <= R), at + ": the even komi is in the range");
+      if(fifty)
+        check(even && evenKomi == max(-R, g - 0.25), at + ": the draw's plateau, the guess minus a quarter flat");
+      else if(named.hasEven)
+        check(even == (fabs(named.even - g) <= limit) && (!even || evenKomi == named.even),
+              at + ": the tie komi, within the bracket's limit of the guess");
+      else
+        check(!even, at + ": no even komi, and so no lead target");
+      if(g == -R || g == -12.0 || g == -6.5 || g == 0.0 || g == R)
+        results += " " + number(g) + ": " +
+                   (even ? number(evenKomi) + " (before " + number(before) + ")" : string("none")) + ";";
+    }
+    printf("Tak, %s (%s at its komi): an even komi from %d of %d guesses, %d of them beyond the range before; from "
+           "the guesses -15, -12, -6.5, 0 and 15:%s\n", named.name.c_str(),
+           GameInterface::endKindName<GameRules>(end.kind).c_str(), found, guesses, oldBeyond, results.c_str());
+  }
 }
 
 //How the games on a board draw their komi, as a config gives it: play.cpp's KomiDraws, read and written here apart from
@@ -1142,6 +1444,8 @@ int main(int argc, char** argv) {
   Board::initHash();
   checkResults();
   checkBracket();
+  checkEvenKomiInRange();
+  checkTakPositions();
   checkKeysOfSizes();
   if(argc == 2)
     checkDraws(argv[1]);

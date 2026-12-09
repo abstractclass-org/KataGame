@@ -18,6 +18,16 @@ ValueTargets::ValueTargets()
 ValueTargets::~ValueTargets()
 {}
 
+float leadTargetOfRow(float lead) {
+  //Enclosure fork: the cap is in the game's points (SCORE_SCALE). KataGame fork (abscls-shfz.48): the game's.
+  const float leadTargetCap = (float)GameInterface::leadTargetCap<GameEncoding>(NNPos::SCORE_TARGET_CAP);
+  if(lead > leadTargetCap)
+    lead = leadTargetCap;
+  if(lead < -leadTargetCap)
+    lead = -leadTargetCap;
+  return lead;
+}
+
 //-------------------------------------------------------------------------------------
 
 SidePosition::SidePosition()
@@ -790,13 +800,7 @@ void TrainingWriteBuffers::addRow(
   if(thisTargets.hasLead && !(actualGameEndHist.isGameFinished && actualGameEndHist.isNoResult)) {
     //Flip based on next player for training
     float lead = nextPlayer == P_WHITE ? thisTargets.lead : -thisTargets.lead;
-    float scoreTargetCap = (float)NNPos::SCORE_TARGET_CAP;  //Enclosure fork: SCORE_SCALE
-    if(lead > scoreTargetCap)
-      lead = scoreTargetCap;
-    if(lead < -scoreTargetCap)
-      lead = -scoreTargetCap;
-
-    rowGlobal[21] = lead;
+    rowGlobal[21] = leadTargetOfRow(lead);
     //Lead weight scales by how much we trust value in general
     rowGlobal[29] = valueTargetWeight * leadTargetWeightFactor;
   }

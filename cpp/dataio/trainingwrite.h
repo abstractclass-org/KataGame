@@ -35,6 +35,10 @@ struct ValueTargets {
   ~ValueTargets();
 };
 
+//KataGame fork (abscls-shfz.48): a row's lead target (C21), from the row's mover's lead: clipped to the game's cap,
+//GameInterface::leadTargetCap, else the score targets' cap, NNPos::SCORE_TARGET_CAP.
+float leadTargetOfRow(float lead);
+
 //Some basic extra stats to record outputted data about the neural net's raw evaluation on the position.
 struct NNRawStats {
   double whiteWinLoss;
