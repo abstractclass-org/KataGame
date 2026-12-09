@@ -252,7 +252,8 @@
  *                           NNPos::SCORE_TARGET_CAP (PlayUtils::evenKomiFromGuess). The search reads the win-loss value
  *                           at a komi beyond the range at the range's end. With a value of exactly 0 there (a draw at
  *                           the range's end), the bisection can end beyond the end, as far as the bracket's last
- *                           offset. true clips the even komi to the range. Default: false, KataGo's search
+ *                           offset. true clips the even komi to the range and rejects a value of exactly 0 at the
+ *                           guess and both bracket ends. Default: false, KataGo's search
  *                           (evenKomiInRange).
  *   LEAD_TARGET_CAP         double: the largest lead target of a row (C21), in points (leadTargetOfRow). The lead is
  *                           the game's komi minus the even komi (PlayUtils::computeLead), so two komis of the range
@@ -1271,7 +1272,8 @@ template<class E> constexpr double komiLeadStep() {
     return 0.5 * E::SCORE_SCALE;
 }
 
-//Whether the even-komi search keeps its even komi in the komi range: the game's, else false, KataGo's search.
+//Whether the even-komi search keeps its even komi in the komi range and rejects a zero plateau across the bracket:
+//the game's, else false, KataGo's search.
 template<class E> constexpr bool evenKomiInRange() {
   if constexpr(encoding::HasEvenKomiInRange<E>::value)
     return E::EVEN_KOMI_IN_RANGE;

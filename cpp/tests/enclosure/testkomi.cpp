@@ -22,10 +22,10 @@
 // - The even komi from the search's guess (PlayUtils::evenKomiFromGuess), over the komis that the front plays, against
 //   the search before abscls-shfz.48 (oldEvenKomi, a copy), on a sweep of curves with a value of exactly 0 at each of
 //   the bracket's offsets and at each end of the range: Blueprints' search gives the same results, bit for bit, and
-//   Tak's (EVEN_KOMI_IN_RANGE) differs only where the old result was beyond the range, which it clips. Then the lead
+//   Tak's (EVEN_KOMI_IN_RANGE) clips results beyond the range and rejects zero plateaus across the bracket. Then the lead
 //   target of a row (leadTargetOfRow) up to the game's cap (LEAD_TARGET_CAP). In Tak's build, the search on finished
 //   Tak positions: a road gives no even komi, a flat count its tie komi (at either end of the range too, in the range),
-//   a flat lead beyond the range none, and a draw by the 50-ply rule ends the bisection at once.
+//   a flat lead beyond the range none, and a draw by the 50-ply rule no target.
 // - The draws of the komi (play.cpp's GameInitializer), against the shares that the config gives them: each mean, each
 //   spread, the whole komis, the evened games, each komi and the komis up to each, within the binomial interval that
 //   leaves out 1e-7 on each side. Every komi is on the half-point grid.
@@ -95,7 +95,8 @@ static_assert(GameInterface::komiBracketStep<OwnBracket>() == 6.0 &&
 
 //The even-komi search of each game of KataGame: its bracket's first offset and limit, whether the bracket's end counts
 //as the even komi, and the lead's step. Blueprints' scores reach thousands of points, and its margins have no parity.
-//Tak's margins have no parity either: its bracket is the komi's grid of half a flat up to its komi range of 15 flats.
+//Tak's margins have no parity either: its bracket's first offset is 1 flat, two steps of the komi's half-flat grid,
+//and its limit 30 flats, the reach from any guess within its komi range of 15 flats to the range's far end.
 //The other games, and the games of the tests, give none of these, so they keep KataGo's bracket and rule, and
 //KataGo's lead step times SCORE_SCALE.
 static bool pinnedSearch(double& step, double& limit, bool& endIsEven, double& leadStep) {
@@ -107,8 +108,8 @@ static bool pinnedSearch(double& step, double& limit, bool& endIsEven, double& l
     return true;
   }
   if(strcmp(GameRules::NAME, "tak") == 0) {
-    step = 0.5;
-    limit = 15.0;
+    step = 1.0;
+    limit = 30.0;
     endIsEven = false;
     leadStep = 0.0;
     return true;
@@ -423,12 +424,90 @@ static float frontKomi(double komi, double range) {
   return (float)(0.5 * round(2.0 * komi));
 }
 
-//The last stage of the even-komi search from its guess as getNaiveEvenKomiHelper had it before abscls-shfz.48, a copy:
+//Independent snapshot of the bracket before the range and plateau rules. Do not call the production bracket here.
+static bool oldEvenKomiOffset(
+  const std::function<double(double)>& winLossAt, double step, double limit, bool endIsEven, double& delta
+) {
+  testAssert(step >= 0.5 && limit >= step);
+  double lowerDelta;
+  double upperDelta;
+  double lowerWinLoss;
+  double upperWinLoss;
+
+  //Grow window outward
+  //KataGame fork: by the game's bracket, step, 2 * step and so on up to limit (KataGo: round(pow(2,i)) for i = 0 to 5,
+  //the bracket of step 1 and limit 32).
+  {
+    double winLossZero = winLossAt(0);
+    if(winLossZero < 0) {
+      //Losing, so this is the lower bound
+      lowerDelta = 0.0;
+      lowerWinLoss = winLossZero;
+      for(double offset = step; ; offset = std::min(2.0 * offset, limit)) {
+        upperDelta = offset;
+        upperWinLoss = winLossAt(upperDelta);
+        if(upperWinLoss >= 0 || offset >= limit)
+          break;
+      }
+    }
+    else {
+      //Winning, so this is the upper bound
+      upperDelta = 0.0;
+      upperWinLoss = winLossZero;
+      for(double offset = step; ; offset = std::min(2.0 * offset, limit)) {
+        lowerDelta = -offset;
+        lowerWinLoss = winLossAt(lowerDelta);
+        if(lowerWinLoss <= 0 || offset >= limit)
+          break;
+      }
+    }
+  }
+  //KataGame fork: no sign change up to the limit (the end at 0 keeps its sign), and so no even komi under the game's
+  //rule. The bisection would only move to the far end, lowerDelta + upperDelta since the other end is 0.
+  if(!endIsEven && !(lowerWinLoss <= 0 && upperWinLoss >= 0)) {
+    delta = lowerDelta + upperDelta;
+    return false;
+  }
+
+  while(upperDelta - lowerDelta > 0.50001) {
+    //KataGame fork: the midpoint on the half-point grid, so that the bisection ends at a window of half a point
+    //(KataGo's midpoint, 0.5 * (lowerDelta + upperDelta), which a bracket of powers of 2 keeps on the grid).
+    double midDelta = 0.5 * floor(lowerDelta + upperDelta);
+    double midWinLoss = winLossAt(midDelta);
+    if(midWinLoss < 0) {
+      lowerDelta = midDelta;
+      lowerWinLoss = midWinLoss;
+    }
+    else {
+      upperDelta = midDelta;
+      upperWinLoss = midWinLoss;
+    }
+  }
+  //Floating point math should be exact to multiples of 0.5 so this should hold *exactly*.
+  testAssert(upperDelta - lowerDelta == 0.5);
+
+  double finalDelta;
+  //If the winLoss are crossed, potentially due to noise, then just pick the average
+  if(lowerWinLoss >= upperWinLoss - 1e-30)
+    finalDelta = 0.5 * (lowerDelta + upperDelta);
+  //If 0 is outside of the range, then choose the endpoint of the range.
+  else if(upperWinLoss <= 0)
+    finalDelta = upperDelta;
+  else if(lowerWinLoss >= 0)
+    finalDelta = lowerDelta;
+  //Interpolate
+  else
+    finalDelta = lowerDelta + (upperDelta - lowerDelta) * (0-lowerWinLoss) / (upperWinLoss-lowerWinLoss);
+  delta = finalDelta;
+  return true;
+}
+
+//The last stage of the even-komi search from its guess as getNaiveEvenKomiHelper had it before the range rule:
 //the guess plus evenKomiOffset's offset, over the values at the komis that the front plays.
 static bool oldEvenKomi(const function<double(float)>& winLossAtKomi, float guess, double range, double step,
                         double limit, bool endIsEven, double& evenKomi) {
   double delta;
-  const bool found = PlayUtils::evenKomiOffset(
+  const bool found = oldEvenKomiOffset(
     [&](double d) { return winLossAtKomi(frontKomi(guess + d, range)); }, step, limit, endIsEven, delta
   );
   evenKomi = guess + delta;
@@ -444,7 +523,8 @@ struct KomiSearch {
 
 //The counts of a sweep of evenKomiFromGuess against the search before abscls-shfz.48 (oldEvenKomi).
 struct SweepCounts {
-  int guesses = 0, cases = 0, zeroPoints = 0, differences = 0, oldBeyond = 0, oldBeyondFound = 0, found = 0;
+  int guesses = 0, cases = 0, zeroPoints = 0, differences = 0, oldBeyond = 0, oldBeyondFound = 0, found = 0,
+      zeroPlateaus = 0;
 };
 
 //The sweep of one search: from guesses at both ends of the range and around 0, the win-loss curves of the komi k
@@ -455,8 +535,8 @@ struct SweepCounts {
 //  ends among them), and each end of the range. At z: a step with one 0, a 0 for each k <= z, a 0 for each k >= z, a
 //  plateau of 0 two steps wide on each side, a tanh, and a falling step;
 //- flat curves at -1, -0.5, 0, 0.5 and 1.
-//Each case runs both searches. With inRange, a difference must be an old result beyond the range, which the new one
-//clips to it. Without it, the two must be the same, bit for bit.
+//Each case runs both searches. With inRange, a difference must be a zero plateau or an old result beyond the range,
+//which the new one clips to it. Without it, the two must be the same, bit for bit.
 static SweepCounts sweepEvenKomi(const KomiSearch& s) {
   SweepCounts n;
   const double R = s.range, L = s.limit;
@@ -506,27 +586,41 @@ static SweepCounts sweepEvenKomi(const KomiSearch& s) {
     for(const auto& f : curves) {
       const auto atKomi = [&](float komi) { return f(komi); };
       double before, after;
-      const bool foundBefore = oldEvenKomi(atKomi, (float)g, R, s.step, L, s.endIsEven, before);
+      vector<float> beforeProbes, afterProbes;
+      const bool foundBefore = oldEvenKomi(
+        [&](float k) { beforeProbes.push_back(k); return atKomi(k); }, (float)g, R, s.step, L, s.endIsEven, before
+      );
       const bool foundAfter =
-        PlayUtils::evenKomiFromGuess(atKomi, (float)g, R, s.step, L, s.endIsEven, s.inRange, after);
+        PlayUtils::evenKomiFromGuess(
+          [&](float k) { afterProbes.push_back(k); return atKomi(k); }, (float)g, R, s.step, L, s.endIsEven, s.inRange,
+          after
+        );
+      check(s.inRange || beforeProbes == afterProbes, s.name + ": the same probes in the same order without the gate");
       n.cases++;
       n.found += foundAfter ? 1 : 0;
       const bool beyond = before < -R || before > R;
       n.oldBeyond += beyond ? 1 : 0;
       n.oldBeyondFound += foundBefore && beyond ? 1 : 0;
-      check(foundBefore == foundAfter, s.name + ": the same found as before");
-      if(before == after)
+      const bool zeroPlateau = s.inRange && atKomi(frontKomi(g, R)) == 0.0 &&
+                              atKomi(frontKomi(g - L, R)) == 0.0 && atKomi(frontKomi(g + L, R)) == 0.0;
+      n.zeroPlateaus += zeroPlateau ? 1 : 0;
+      check(foundAfter == (foundBefore && !zeroPlateau), s.name + ": found unless a zero plateau spans the bracket");
+      if(zeroPlateau)
+        check(after == g, s.name + ": a zero plateau leaves the komi at the guess");
+      check(!s.inRange || (after >= -R && after <= R), s.name + ": the result stays in the komi range");
+      if(before == after && foundBefore == foundAfter)
         continue;
       n.differences++;
-      check(s.inRange && beyond && after == max(-R, min(R, before)),
-            s.name + ": a result that differs from before is an old one beyond the range, clipped to it (guess " +
+      check(zeroPlateau || (s.inRange && beyond && after == max(-R, min(R, before))),
+            s.name + ": a difference is a rejected zero plateau or an old result clipped to the range (guess " +
               to_string(g) + ", before " + to_string(before) + ", after " + to_string(after) + ")");
     }
   }
   printf("%s: %d guesses, %d cases, %d points with a value of exactly 0 (the guess, each bracket offset on both "
          "sides, the range's ends), %d with an even komi; old results beyond the range: %d, %d of them with an even "
-         "komi; differences from before: %d\n",
-         s.name.c_str(), n.guesses, n.cases, n.zeroPoints, n.found, n.oldBeyond, n.oldBeyondFound, n.differences);
+         "komi; differences from before: %d; zero plateaus rejected: %d\n",
+         s.name.c_str(), n.guesses, n.cases, n.zeroPoints, n.found, n.oldBeyond, n.oldBeyondFound, n.differences,
+         n.zeroPlateaus);
   return n;
 }
 
@@ -547,9 +641,9 @@ static void checkEvenKomiInRange() {
     check(NNPos::SCORE_TARGET_CAP == blueprints.range, "Blueprints' komi range");
   const SweepCounts b = sweepEvenKomi(blueprints);
   check(b.differences == 0, "Blueprints' search: the same results as before");
-  const KomiSearch tak = {"Tak's search (0.5 to 15 flats, range 15, in the range)", 15.0, 0.5, 15.0, false, true};
+  const KomiSearch tak = {"Tak's search (1 to 30 flats, range 15, in the range)", 15.0, 1.0, 30.0, false, true};
   const SweepCounts t = sweepEvenKomi(tak);
-  check(t.differences > 0 && t.differences == t.oldBeyond, "Tak's search: each old result beyond the range, clipped");
+  check(t.differences > 0 && t.zeroPlateaus > 0, "Tak's search: clipped results and rejected zero plateaus");
   double step = 0.0, limit = 0.0, leadStep = 0.0;
   bool endIsEven = false;
   if(pinnedSearch(step, limit, endIsEven, leadStep)) {
@@ -615,8 +709,8 @@ static string takFull(const vector<string>& blocks, const string& wall, bool whi
 //The bracket on Tak's positions, each finished, so that the rules give its win-loss value at each komi: from each guess
 //on the half-flat grid of the range, a road gets no even komi and so no lead target. A flat count gets its tie komi, if
 //that komi is within the bracket's limit of the guess, also at either end of the range, where the old search could end
-//beyond it. A flat lead beyond the range gets no even komi. A draw by the 50-ply rule is 0 at every komi: the bisection
-//ends at once, after the first offset, at the middle of its window, the guess minus a quarter flat.
+//beyond it. A flat lead beyond the range gets no even komi. A draw by the 50-ply rule is 0 at every komi and gets no
+//even komi or lead target.
 static void checkTakPositions() {
   if(strcmp(GameRules::NAME, "tak") != 0) {
     printf("Tak's positions: the build plays %s, not Tak\n", GameRules::NAME);
@@ -655,7 +749,6 @@ static void checkTakPositions() {
       check(false, named.name + ": the position parses (" + why + ")");
       continue;
     }
-    const bool fifty = named.name.find("50-ply") != string::npos;
     const GameInterface::GameEnd end = GameInterface::gameEnd<GameRules>(p, named.even);
     check(GameRules::terminal(p), named.name + ": the game is over");
     int found = 0, guesses = 0, oldBeyond = 0;
@@ -670,11 +763,8 @@ static void checkTakPositions() {
       found += even ? 1 : 0;
       const string at = named.name + ", from a guess of " + to_string(g);
       check(!even || (evenKomi >= -R && evenKomi <= R), at + ": the even komi is in the range");
-      if(fifty)
-        check(even && evenKomi == max(-R, g - 0.25), at + ": the draw's plateau, the guess minus a quarter flat");
-      else if(named.hasEven)
-        check(even == (fabs(named.even - g) <= limit) && (!even || evenKomi == named.even),
-              at + ": the tie komi, within the bracket's limit of the guess");
+      if(named.hasEven)
+        check(even && evenKomi == named.even, at + ": the tie komi from every guess in the range");
       else
         check(!even, at + ": no even komi, and so no lead target");
       if(g == -R || g == -12.0 || g == -6.5 || g == 0.0 || g == R)

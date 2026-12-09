@@ -84,7 +84,8 @@ namespace PlayUtils {
   //KataGame fork (abscls-shfz.48): the last stage of the even-komi search from its guess (getNaiveEvenKomiHelper):
   //evenKomiOffset over the win-loss values winLossAtKomi(komi) at the komis guess + offset that the front plays, each
   //clipped to [-range, range] and rounded to the half-point grid (roundAndClipKomi). evenKomi is guess plus the offset,
-  //and with inRange it is clipped to [-range, range] (GameInterface::evenKomiInRange). Returns evenKomiOffset's found.
+  //With inRange it is clipped to [-range, range] (GameInterface::evenKomiInRange). A value of exactly 0 at the guess
+  //and both bracket ends then returns false, with evenKomi the guess. Else returns evenKomiOffset's found.
   bool evenKomiFromGuess(
     const std::function<double(float)>& winLossAtKomi, float guess, double range, double step, double limit,
     bool endIsEven, bool inRange, double& evenKomi

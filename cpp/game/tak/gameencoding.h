@@ -325,18 +325,17 @@ struct GameEncoding {
   static constexpr double KOMI_AREA = 19 * 19;
   // No smoothing of the lead: flat counts give margins of both parities.
   static constexpr double KOMI_LEAD_STEP = 0.0;
-  // The even-komi search's bracket: offsets of 0.5, 1, 2, 4, 8 and 15 flats around its guess. The first offset is the
-  // komi's grid, half a flat: a flat tie at a whole komi decides the result between the two half komis next to it.
-  // The limit is the reach of the trained komi range, ±15 flats (the engine repository's
-  // games/tak/docs/design/04-board-sizes-and-komi.md): an even komi beyond it is outside every komi of self-play.
-  // KataGo's offsets of 1 to 32 points read the range's end beyond 15 flats. A position whose win-loss value keeps
-  // its sign up to the limit, such as a road that no komi changes, has no even komi and no lead target
+  // The even-komi search's bracket: offsets of 1, 2, 4, 8, 16 and 30 flats around its guess. One flat is two steps of
+  // the half-flat grid, as KataGo's first offset is two steps of its grid. The limit reaches the far end of the
+  // trained komi range, ±15 flats, from any guess in it (the engine repository's
+  // games/tak/docs/design/04-board-sizes-and-komi.md). A position whose win-loss value keeps its sign up to the limit,
+  // such as a road that no komi changes, has no even komi and no lead target
   // (GameInterface::komiBracketEndIsEven).
-  static constexpr double KOMI_BRACKET_STEP = 0.5;
-  static constexpr double KOMI_BRACKET_LIMIT = 15.0;
+  static constexpr double KOMI_BRACKET_STEP = 1.0;
+  static constexpr double KOMI_BRACKET_LIMIT = 30.0;
   // The even komi stays in the komi range. A flat tie at the range's end is a win-loss value of exactly 0 there, and
   // the search reads it at every komi beyond the end: without the clip, its bisection can end beyond the end, as far
-  // as the bracket's last offset (-15.75 flats from a guess of -12, -21.25 from a guess of -6.5).
+  // as the bracket's last offset. A value of 0 at the guess and both bracket ends gives no lead target.
   static constexpr bool EVEN_KOMI_IN_RANGE = true;
   // The lead is the game's komi minus the even komi (PlayUtils::computeLead), both in ±15 flats, so it reaches 30
   // flats. The score targets' cap of 15 flats would clip a lead between two komis of the range.

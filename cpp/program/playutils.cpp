@@ -635,6 +635,12 @@ bool PlayUtils::evenKomiFromGuess(
   bool endIsEven, bool inRange, double& evenKomi
 ) {
   auto winLossAt = [&](double delta) { return winLossAtKomi(clipAndRoundKomi(guess + delta, (float)range)); };
+  //KataGame fork: a zero plateau across the bracket does not identify an even komi. Keep this rule behind the
+  //same gate as the range clip, so games without the gate keep KataGo's search, including its zero plateaus.
+  if(inRange && winLossAt(0.0) == 0.0 && winLossAt(-limit) == 0.0 && winLossAt(limit) == 0.0) {
+    evenKomi = guess;
+    return false;
+  }
   double delta;
   const bool found = evenKomiOffset(winLossAt, step, limit, endIsEven, delta);
   evenKomi = guess + delta;
