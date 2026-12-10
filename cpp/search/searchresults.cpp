@@ -1943,6 +1943,138 @@ double Search::traverseTreeForOwnershipChildren(
   return selfProp;
 }
 
+//KataGame fork (abscls-shfz.49): the ending head's average over the tree (Search::getAverageTreeEnding). The walk and
+//its weights are those of the ownership's (traverseTreeForOwnership), with two changes. Each class is accumulated in
+//log space (the log of each weight plus the node's log-chance, summed by log-add-exp), so the ratio of two classes
+//stays exact when both are small. A terminal node, which KataGo's walk skips (it has no network output), gives the
+//rules' class with all its weight: the walk keeps the moves from the root and replays them to reach its position.
+struct Search::EndingWalk {
+  Player pla;
+  double minProp;
+  double pruneProp;
+  std::vector<double> logSum;
+  std::vector<std::pair<Loc,Player>> path;
+  std::unordered_set<const SearchNode*> graphPath;
+};
+
+static double logAddExp(double a, double b) {
+  if(a == -std::numeric_limits<double>::infinity())
+    return b;
+  if(b == -std::numeric_limits<double>::infinity())
+    return a;
+  const double m = std::max(a, b);
+  return m + log(exp(a - m) + exp(b - m));
+}
+
+static void accumulateEndingOutput(
+  std::vector<double>& logSum, const NNOutput* nnOutput, Player nodePla, Player pla, double prop
+) {
+  const double logProp = log(prop);
+  for(int k = 0; k < NNPos::ENDING_CLASSES; k++) {
+    //Class k of pla's view is class flip(k) of the other player's view.
+    const int c = nodePla == pla ? k : GameInterface::endingClassFlip<GameEncoding>(k);
+    logSum[k] = logAddExp(logSum[k], logProp + nnOutput->endingLogProbs[c]);
+  }
+}
+
+bool Search::traverseTreeForEnding(EndingWalk& walk, double desiredProp, const SearchNode* node) const {
+  if(node == NULL || desiredProp <= 0.0)
+    return false;
+  const NNOutput* nnOutput = node->getNNOutput();
+  if(nnOutput == NULL) {
+    //A terminal node: the class of the rules' end, from the root's position and the moves to it.
+    Board board = rootBoard;
+    BoardHistory history = rootHistory;
+    for(const std::pair<Loc,Player>& move : walk.path)
+      history.makeBoardMoveAssumeLegal(board, move.first, move.second, rootKoHashTable);
+    if(!history.isGameFinished)
+      return false;
+    const int c = GameInterface::endingClass<GameEncoding>(history.rulesEnd, Board::indexOfPlayer(walk.pla));
+    if(c < 0 || c >= NNPos::ENDING_CLASSES)
+      return false;
+    walk.logSum[c] = logAddExp(walk.logSum[c], log(desiredProp));
+    return true;
+  }
+  if(!nnOutput->hasEnding)
+    throw StringError("Search::getAverageTreeEnding: a node's evaluation has no ending head");
+
+  ConstSearchNodeChildrenReference children = node->getChildren();
+  const int childrenCapacity = children.getCapacity();
+  if(desiredProp < walk.minProp || childrenCapacity <= 0) {
+    accumulateEndingOutput(walk.logSum, nnOutput, node->nextPla, walk.pla, desiredProp);
+    return true;
+  }
+  //A cycle in the graph: the node alone, as the ownership's walk does.
+  if(!walk.graphPath.insert(node).second) {
+    accumulateEndingOutput(walk.logSum, nnOutput, node->nextPla, walk.pla, desiredProp);
+    return true;
+  }
+
+  std::vector<double> childWeights;
+  std::vector<const SearchNode*> childNodes;
+  std::vector<Loc> childMoves;
+  double relativeChildrenWeightSum = 0.0;
+  double childrenWeightSum = 0.0;
+  for(int i = 0; i < childrenCapacity; i++) {
+    const SearchChildPointer& childPointer = children[i];
+    const SearchNode* child = childPointer.getIfAllocated();
+    if(child == NULL)
+      break;
+    const double childWeight = child->stats.getChildWeight(childPointer.getEdgeVisits());
+    childWeights.push_back(childWeight);
+    childNodes.push_back(child);
+    childMoves.push_back(childPointer.getMoveLoc());
+    relativeChildrenWeightSum += childWeight * childWeight;
+    childrenWeightSum += childWeight;
+  }
+  const double parentNNWeight = std::max(computeWeightFromNNOutput(nnOutput), 1e-10);
+  const double desiredPropFromChildren = desiredProp * childrenWeightSum / (childrenWeightSum + parentNNWeight);
+  double selfProp = desiredProp * parentNNWeight / (childrenWeightSum + parentNNWeight);
+  if(desiredPropFromChildren <= 0.0 || relativeChildrenWeightSum <= 0.0)
+    selfProp += desiredPropFromChildren;
+  else {
+    for(size_t i = 0; i < childNodes.size(); i++) {
+      const double desiredPropFromChild =
+        childWeights[i] * childWeights[i] / relativeChildrenWeightSum * desiredPropFromChildren;
+      if(desiredPropFromChild < walk.pruneProp) {
+        selfProp += desiredPropFromChild;
+        continue;
+      }
+      walk.path.push_back(std::make_pair(childMoves[i], node->nextPla));
+      const bool accumulated = traverseTreeForEnding(walk, desiredPropFromChild, childNodes[i]);
+      walk.path.pop_back();
+      if(!accumulated)
+        selfProp += desiredPropFromChild;
+    }
+  }
+  walk.graphPath.erase(node);
+  accumulateEndingOutput(walk.logSum, nnOutput, node->nextPla, walk.pla, selfProp);
+  return true;
+}
+
+bool Search::getAverageTreeEnding(Player pla, const SearchNode* node, Loc firstMove, vector<double>& logAverage) const {
+  if(NNPos::ENDING_CLASSES <= 0 || rootNode == NULL || node == NULL)
+    return false;
+  const NNOutput* rootOutput = rootNode->getNNOutput();
+  if(rootOutput == NULL || !rootOutput->hasEnding)
+    return false;
+  EndingWalk walk;
+  walk.pla = pla;
+  const int64_t visits = node->stats.visits.load(std::memory_order_acquire);
+  walk.minProp = 0.5 / pow(std::max(1.0,(double)visits),0.75);
+  walk.pruneProp = walk.minProp * 0.01;
+  walk.logSum.assign(NNPos::ENDING_CLASSES, -std::numeric_limits<double>::infinity());
+  if(firstMove != Board::NULL_LOC)
+    walk.path.push_back(std::make_pair(firstMove, rootPla));
+  if(!traverseTreeForEnding(walk, 1.0, node))
+    return false;
+  for(int k = 0; k < NNPos::ENDING_CLASSES; k++)
+    if(std::isnan(walk.logSum[k]) || walk.logSum[k] > 1e-9)
+      throw StringError(Global::strprintf("Search::getAverageTreeEnding: class %d has the log-chance %f", k, walk.logSum[k]));
+  logAverage = walk.logSum;
+  return true;
+}
+
 std::vector<double> Search::getAverageTreeOwnership(
   const Player perspective,
   const SearchNode* node,
@@ -2017,7 +2149,8 @@ bool Search::getAnalysisJson(
   bool includeMovesOwnershipStdev,
   bool includePVVisits,
   bool includeNoResultValue,
-  json& ret
+  json& ret,
+  bool includeEnding
 ) const {
   vector<AnalysisData> buf;
   static constexpr int minMoves = 0;
@@ -2034,6 +2167,9 @@ bool Search::getAnalysisJson(
     nnOutput = rootNode->getNNOutput();
     humanOutput = rootNode->getHumanOutput();
   }
+
+  //KataGame fork (abscls-shfz.49): the view of the ending head's averages, the perspective's.
+  const Player endingPla = (perspective == P_BLACK || perspective == P_WHITE) ? perspective : rootPla;
 
   // Stats for all the individual moves
   json moveInfos = json::array();
@@ -2079,6 +2215,14 @@ bool Search::getAnalysisJson(
     moveInfo["edgeVisits"] = data.numVisits;
     moveInfo["edgeWeight"] = Global::roundDynamic(data.weightSum,OUTPUT_PRECISION);
     moveInfo["playSelectionValue"] = Global::roundDynamic(data.playSelectionValue,OUTPUT_PRECISION);
+    //KataGame fork (abscls-shfz.49): the ending head's average below the move. A move that duplicates another by a
+    //symmetry shares its node, so the walk replays the move of that node.
+    if(includeEnding) {
+      vector<double> logAverage;
+      const Loc nodeMove = data.isSymmetryOf != Board::NULL_LOC ? data.isSymmetryOf : data.move;
+      if(getAverageTreeEnding(endingPla, data.node, nodeMove, logAverage))
+        moveInfo["endingLog"] = json(logAverage);
+    }
 
     json pv = json::array();
     int pvLen =
@@ -2193,6 +2337,12 @@ bool Search::getAnalysisJson(
     rootInfo["thisHash"] = Global::uint64ToHexString(thisHash.hash1) + Global::uint64ToHexString(thisHash.hash0);
     rootInfo["symHash"] = Global::uint64ToHexString(symHash.hash1) + Global::uint64ToHexString(symHash.hash0);
     rootInfo["currentPlayer"] = PlayerIO::playerToStringShort(rootPla);
+    //KataGame fork (abscls-shfz.49): the ending head's average over the whole tree.
+    if(includeEnding) {
+      vector<double> logAverage;
+      if(getAverageTreeEnding(endingPla, rootNode, Board::NULL_LOC, logAverage))
+        rootInfo["endingLog"] = json(logAverage);
+    }
 
     ret["rootInfo"] = rootInfo;
   }

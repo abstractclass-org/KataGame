@@ -110,6 +110,7 @@ struct GameEncoding {
     default: return 5;
     }
   }
+  static int ending_class_flip(int c) { return c <= 3 ? c ^ 1 : c; }
 
   static constexpr double SCORE_SCALE = 1.0;
   static constexpr double SCORE_UNIT = 4.0;

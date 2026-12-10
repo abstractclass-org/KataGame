@@ -107,6 +107,9 @@ namespace NeuralNet {
   //KataGame fork (2026-10-29): whether the backend computes AZdb's intrinsic value head of a model that has it
   //(NNOutput::hasIntrinsic). NNEvaluator::computesIntrinsicHead needs this and a model that has the head.
   bool computesIntrinsicHead(const ComputeContext* computeContext);
+  //KataGame fork (abscls-shfz.49): whether the backend computes the ending head of a model that has it
+  //(NNOutput::hasEnding). NNEvaluator::computesEndingHead needs this and a model that has the head.
+  bool computesEndingHead(const ComputeContext* computeContext);
 
   // Compute Handle -----------------------------------------------------------------
 

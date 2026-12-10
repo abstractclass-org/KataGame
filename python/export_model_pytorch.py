@@ -198,6 +198,7 @@ parser.add_argument('-prune-dead-ffn-channels', help='Leave out transformer FFN 
 parser.add_argument('-float16', help='Enclosure fork: write every weight block in 16-bit floats ("@BIN16@", which neuralnet/desc.cpp reads), for the WebAssembly build\'s size limit (games/enclosure/wasm)', action="store_true", required=False)
 parser.add_argument('-prune-ffn-scratch-factor', help='With -prune-dead-ffn-channels, the sum of the distinct FFN widths in use may be at most this multiple of the original width. Inference backends keep scratch memory for each distinct width, so this bounds the growth of that memory (default 2.0)', type=float, default=2.0, required=False)
 parser.add_argument('-regret-heads', type=int, choices=[0, 2, 4], help='Enclosure fork: write only the first N of the model\'s RGSC heads (0: none; 2: the regret value and ranking; 4: those and the swing value and ranking). Only self-play\'s restarts read them, so a network for play can leave them out (the Constellation bot\'s file size limit, games/enclosure/wasm). Default: all that the model has.', required=False)
+parser.add_argument('-ending-head', help='KataGame fork (abscls-shfz.49): write the ending head (model_pytorch.ValueHead.linear_ending, the road chances of Tak\'s analysis) after the intrinsic head, with the value head\'s third option 1 (ValueHeadDesc::endingVersion). A binary from before refuses the file. Default: leave it out, and write the file as before', action="store_true", required=False)
 args = vars(parser.parse_args())
 
 
@@ -876,19 +877,22 @@ def main(args):
 
     def write_value_head(name, valuehead):
         # KataGame fork: the file has the layers that this function names, and no other. The ending head
-        # (linear_ending, of a game with classes of endings) is left out on purpose: it is in training only, and C++
-        # reads nothing of it. A checkpoint with it exports the file of the same checkpoint without it
-        # (tests/test_ending_head.py).
+        # (linear_ending, of a game with classes of endings) is written only with -ending-head (abscls-shfz.49): without
+        # it, a checkpoint with the head exports the file of the same checkpoint without it (tests/test_ending_head.py).
+        ending = args["ending_head"]
+        if ending:
+            assert getattr(valuehead, "ending_classes", 0) > 0, "-ending-head: the model has no ending head"
+            assert version >= 17, "-ending-head: only a file of version 17 has the option that holds it"
         writeln(name)
         if version >= 17:
             # Enclosure fork (owner, 2026-10-04): the first option is the aux version (1: the training-only outputs
             # and RGSC's heads follow the ownership conv; 2, export stage 2: then the score belief). KataGame fork
             # (2026-10-29): the second is the version of AZdb's intrinsic value head (1: it follows the score belief;
-            # ValueHeadDesc::intrinsicVersion), so a model without it writes the file as before. The third stays a
-            # placeholder.
+            # ValueHeadDesc::intrinsicVersion), so a model without it writes the file as before. The third is the
+            # version of the ending head (abscls-shfz.49: 1 with -ending-head, ValueHeadDesc::endingVersion), else 0.
             writeln(2)
             writeln(1 if valuehead.intrinsic_head else 0)
-            writeln(0)
+            writeln(1 if ending else 0)
         write_conv(name+".conv1", valuehead.conv1)
         write_biasmask(name+".bias1", valuehead.bias1)
         write_activation(name+".act1", valuehead.act1)
@@ -960,6 +964,10 @@ def main(args):
             # then B), as RGSC's heads are written.
             if valuehead.intrinsic_head:
                 write_regret_head("intrinsic_value", valuehead.intrinsic_value)
+            # KataGame fork (abscls-shfz.49): the ending head's logits from v2 (after act2), one per class.
+            if ending:
+                write_matmul(name+".linear_ending", valuehead.linear_ending.weight)
+                write_matbias(name+".bias_ending", valuehead.linear_ending.bias)
 
     def write_model(model):
         write_trunk("model",model)

@@ -2549,7 +2549,8 @@ void RegretHeadDesc::releaseWeights() {
 }
 
 ValueHeadDesc::ValueHeadDesc()
-  : modelVersion(-1), auxVersion(0), scoreBeliefLen(0), scoreBinWidth(0.0f), scoreOffsetScale(0.0f), intrinsicVersion(0) {}
+  : modelVersion(-1), auxVersion(0), scoreBeliefLen(0), scoreBinWidth(0.0f), scoreOffsetScale(0.0f), intrinsicVersion(0),
+    endingVersion(0) {}
 
 ValueHeadDesc::ValueHeadDesc(istream& in, int vrsn, bool binaryFloats) {
   in >> name;
@@ -2560,8 +2561,8 @@ ValueHeadDesc::ValueHeadDesc(istream& in, int vrsn, bool binaryFloats) {
 
   auxVersion = 0;
   intrinsicVersion = 0;
+  endingVersion = 0;
   if(modelVersion >= 17) {
-    int unused = 0;
     //Enclosure fork: option A is the aux version (the exported training-only outputs; 0: none).
     in >> auxVersion;
     if(auxVersion < 0 || auxVersion > 2)
@@ -2571,8 +2572,12 @@ ValueHeadDesc::ValueHeadDesc(istream& in, int vrsn, bool binaryFloats) {
     if(intrinsicVersion < 0 || intrinsicVersion > 1)
       throw StringError(name + ": unknown/unsupported value option B (intrinsic head version): " +
                         Global::intToString(intrinsicVersion));
-    in >> unused;
-    if(unused != 0) throw StringError(name + ": unknown/unsupported value option C: " + Global::intToString(unused));
+    //KataGame fork (abscls-shfz.49): option C is the version of the ending head (0: none). Every file before it wrote
+    //0 here, so it loads as before, and a binary before it refuses a file with the head.
+    in >> endingVersion;
+    if(endingVersion < 0 || endingVersion > 1)
+      throw StringError(name + ": unknown/unsupported value option C (ending head version): " +
+                        Global::intToString(endingVersion));
     if(in.fail())
       throw StringError(name + ": model failed to parse unused params");
   }
@@ -2631,6 +2636,11 @@ ValueHeadDesc::ValueHeadDesc(istream& in, int vrsn, bool binaryFloats) {
   //KataGame fork (2026-10-29): AZdb's intrinsic value head, outputs A and B.
   if(intrinsicVersion >= 1)
     intrinsicHead = RegretHeadDesc(in,modelVersion,binaryFloats,2);
+  //KataGame fork (abscls-shfz.49): the ending head's logits from v2.
+  if(endingVersion >= 1) {
+    endingMul = MatMulLayerDesc(in,binaryFloats);
+    endingBias = MatBiasLayerDesc(in,binaryFloats);
+  }
 
   if(in.fail())
     throw StringError(name + ": value head istream fail after parsing layers");
@@ -2722,6 +2732,13 @@ ValueHeadDesc::ValueHeadDesc(istream& in, int vrsn, bool binaryFloats) {
   }
   if(intrinsicVersion >= 1 && intrinsicHead.conv1.inChannels != v1Conv.inChannels)
     throw StringError(name + ": " + intrinsicHead.name + " must read the trunk's channels");
+  //The head's classes are the build's game's (a game without them takes no head).
+  if(endingVersion >= 1 &&
+     (endingMul.inChannels != v2Mul.outChannels || endingBias.numChannels != endingMul.outChannels ||
+      NNPos::ENDING_CLASSES <= 0 || endingMul.outChannels != NNPos::ENDING_CLASSES))
+    throw StringError(name + Global::strprintf(": the ending head must map v2 (%d) to the game's %d ending classes, "
+                                               "got %d to %d", v2Mul.outChannels, NNPos::ENDING_CLASSES,
+                                               endingMul.inChannels, endingMul.outChannels));
 }
 
 ValueHeadDesc::~ValueHeadDesc() {}
@@ -2762,6 +2779,9 @@ ValueHeadDesc& ValueHeadDesc::operator=(ValueHeadDesc&& other) {
   sbMixBias = std::move(other.sbMixBias);
   intrinsicVersion = other.intrinsicVersion;
   intrinsicHead = std::move(other.intrinsicHead);
+  endingVersion = other.endingVersion;
+  endingMul = std::move(other.endingMul);
+  endingBias = std::move(other.endingBias);
   return *this;
 }
 
@@ -2801,6 +2821,7 @@ int64_t ValueHeadDesc::getNumParameters() const {
      auxValueMul.getNumParameters() + auxValueBias.getNumParameters() : 0) +
     regretHeadsNumParameters(regretHeads) +
     (intrinsicVersion >= 1 ? intrinsicHead.getNumParameters() : 0) +
+    (endingVersion >= 1 ? endingMul.getNumParameters() + endingBias.getNumParameters() : 0) +
     (auxVersion >= 2 ?
      sbS2Mul.getNumParameters() + sbS2Bias.getNumParameters() + sbS2OffMul.getNumParameters() +
      sbS3Mul.getNumParameters() + sbS3Bias.getNumParameters() + sbMixMul.getNumParameters() + sbMixBias.getNumParameters() : 0);
@@ -2829,6 +2850,9 @@ void ValueHeadDesc::applyScale8ToReduceActivations() {
     r.applyScale8ToReduceActivations();
   if(intrinsicVersion >= 1)
     intrinsicHead.applyScale8ToReduceActivations();
+  //KataGame fork (abscls-shfz.49): the ending head reads v2, scaled like the rest, so its bias scales too.
+  if(endingVersion >= 1)
+    endingBias.applyScale8ToReduceActivations();
   //Export stage 2: the backend's part of the score belief (s2 and the mixture logits) reads the pooled v1 features,
   //scaled like the rest, so its biases scale too; NNEvaluator multiplies them back (outputScaleMultiplier) and does
   //the rest with the unscaled weights it copied at load.
@@ -2858,6 +2882,10 @@ void ValueHeadDesc::releaseWeights() {
     r.releaseWeights();
   if(intrinsicVersion >= 1)
     intrinsicHead.releaseWeights();
+  if(endingVersion >= 1) {
+    endingMul.releaseWeights();
+    endingBias.releaseWeights();
+  }
   if(auxVersion >= 2) {
     sbS2Mul.releaseWeights();
     sbS2Bias.releaseWeights();

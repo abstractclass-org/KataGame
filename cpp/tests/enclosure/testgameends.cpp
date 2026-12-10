@@ -606,6 +606,10 @@ static void checkEndingTargets(const TrainingWriteBuffers& b, int64_t r, const F
   const int endingClass = expectedClass(e, mover);
   check(c[76] == (ended ? (float)endingClass : 0.0f), row + ": G76 " + to_string(c[76]));
   check(c[77] == (ended ? 1.0f : 0.0f), row + ": G77 " + to_string(c[77]));
+  //The class in the other player's view (ending_class_flip, abscls-shfz.49): the other mover's class.
+  if(ended)
+    check(GameInterface::endingClassFlip<GameEncoding>(endingClass) == expectedClass(e, getOpp(mover)),
+          row + ": the class in the other view");
   if(ended)
     counts.endings[endingClass]++;
 

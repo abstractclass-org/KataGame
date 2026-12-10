@@ -21,7 +21,8 @@ with the outputs. `compare` runs the checkpoint on those same rows and compares 
 over the legal moves, the win/loss/no-result probabilities, the score mean and lead, and the ownership on the
 board's points (the on-board input plane). KataGame fork (2026-10-29): with AZdb's intrinsic value head (make
 -intrinsic-head, with -inputs-version 14), also its outputs A and B; the dump's rows hold the latent of
-testnnoutputs' MEMBER.
+testnnoutputs' MEMBER. KataGame fork (abscls-shfz.49): with the ending head (make -heads ending, exported with
+-ending-head), also the log of each class's chance (the log-softmax of its logits), when the dump has them.
 So it checks the network alone. testnninputs checks the rows against the inputs fixture. Exit code 0 when
 all agree within the tolerance.
 """
@@ -77,6 +78,10 @@ def compare(args):
     intrinsic = bool(model.config.get("intrinsic_head"))
     if intrinsic:
         worst["intrinsic"] = 0.0
+    # The ending head's log-chances, when the dump has them (a file exported with -ending-head).
+    ending = any("ending" in p for p in positions)
+    if ending:
+        worst["ending"] = 0.0
     failures = 0
     with torch.no_grad():
         for start in range(0, len(positions), 32):
@@ -93,6 +98,7 @@ def compare(args):
             policy_logits, value_logits = outputs[0], outputs[1]
             ownership_pretanh, scoremean, lead = outputs[4], outputs[8], outputs[10]
             pred_intrinsic = outputs[19]
+            ending_logits = outputs[20]
             for i, p in enumerate(batch):
                 # The dump's policy is at the legal actions and pass, -1 at a pass that is not legal.
                 actions = np.array(sorted(a for a, v in p["policy"].items() if v >= 0))
@@ -123,6 +129,10 @@ def compare(args):
                     torch_intrinsic = pred_intrinsic[i].double().numpy()
                     diffs["intrinsic"] = (np.abs(torch_intrinsic - p["intrinsic"]).max()
                                           / max(1.0, np.abs(torch_intrinsic).max()))
+                # The ending head's log-chances, in the mover's view in both.
+                if ending:
+                    torch_ending = torch.log_softmax(ending_logits[i].double(), dim=0).numpy()
+                    diffs["ending"] = np.abs(torch_ending - p["ending"]).max()
                 for k, d in diffs.items():
                     worst[k] = max(worst[k], d)
                 if max(diffs.values()) > args.tolerance:

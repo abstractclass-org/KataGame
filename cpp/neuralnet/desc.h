@@ -588,6 +588,13 @@ struct ValueHeadDesc {
   //outputs, A then B (NNOutput::intrinsicA, intrinsicB), scaled like the other outputs.
   int intrinsicVersion;
   RegretHeadDesc intrinsicHead;
+  //KataGame fork (abscls-shfz.49): the ending head (model_pytorch.ValueHead.linear_ending), a logit for each class of
+  //the game's endings (the encoding part's ENDING_CLASSES), from v2, after the intrinsic head. Version 17's third
+  //value-head option holds its version (0: none, 1: the head). Raw logits from the player to move's view, scaled
+  //like the other outputs (NNOutput::endingLogProbs).
+  int endingVersion;
+  MatMulLayerDesc endingMul;  //v2 -> the classes
+  MatBiasLayerDesc endingBias;
 
   ValueHeadDesc();
   ~ValueHeadDesc();

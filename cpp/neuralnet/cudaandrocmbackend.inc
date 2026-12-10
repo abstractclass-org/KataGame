@@ -5991,6 +5991,12 @@ bool NeuralNet::computesIntrinsicHead(const ComputeContext* computeContext) {
   return true;
 }
 
+//KataGame fork (abscls-shfz.49): the ending head (NNOutput::hasEnding): the GPU backends' code is abscls-shfz.50's.
+bool NeuralNet::computesEndingHead(const ComputeContext* computeContext) {
+  (void)computeContext;
+  return false;
+}
+
 //------------------------------------------------------------------------------
 
 #if defined(KATAGO_GPU_CUDA) && defined(USE_CUTLASS_FUSED_CONV)

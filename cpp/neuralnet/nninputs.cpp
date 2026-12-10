@@ -3,6 +3,8 @@
 #include "../core/test.h"
 #include "../core/bitscan.h"
 
+#include <limits>
+
 using namespace std;
 
 //-----------------------------------------------------------------------------------------------------------
@@ -296,8 +298,8 @@ void NNInputs::fillScoring(
 
 NNOutput::NNOutput()
   :policyPassSlot(-1),policyDense(NULL),whiteOwnerMap(NULL),noisedPolicyProbs(NULL),hasRegret(false),regretValue(0.0f),
-   regretRanking(0.0f),hasSwing(false),swingValue(0.0f),swingRanking(0.0f),hasIntrinsic(false),intrinsicA(0.0f),
-   intrinsicB(0.0f),auxMap(NULL),auxValues(NULL),auxPolicy(NULL),scoreBeliefLen(0),scoreBelief(NULL),scoreBeliefRaw(NULL)
+   regretRanking(0.0f),hasSwing(false),swingValue(0.0f),swingRanking(0.0f),hasIntrinsic(false),hasEnding(false),
+   intrinsicA(0.0f),intrinsicB(0.0f),auxMap(NULL),auxValues(NULL),auxPolicy(NULL),scoreBeliefLen(0),scoreBelief(NULL),scoreBeliefRaw(NULL)
 {
   std::fill(std::begin(policyMask), std::end(policyMask), uint64_t(0));
 }
@@ -438,6 +440,10 @@ NNOutput::NNOutput(const NNOutput& other) {
   hasIntrinsic = other.hasIntrinsic;
   intrinsicA = other.intrinsicA;
   intrinsicB = other.intrinsicB;
+  //KataGame fork (abscls-shfz.49): the ending head's outputs, only when the model has the head.
+  hasEnding = other.hasEnding;
+  if(hasEnding)
+    std::copy(other.endingLogProbs, other.endingLogProbs + NNPos::ENDING_CLASSES, endingLogProbs);
   auxMap = copyOrNull(other.auxMap, (size_t)NUM_AUX_MAP_CHANNELS * nnXLen * nnYLen);
   auxValues = copyOrNull(other.auxValues, NUM_AUX_VALUES);
   auxPolicy = copyOrNull(other.auxPolicy, (size_t)NUM_AUX_POLICIES * NNPos::MAX_NN_POLICY_SIZE);
@@ -532,6 +538,17 @@ NNOutput::NNOutput(const vector<shared_ptr<NNOutput>>& others) {
     swingRanking += others[i]->swingRanking / floatLen;
     intrinsicA += others[i]->intrinsicA / floatLen;
     intrinsicB += others[i]->intrinsicB / floatLen;
+  }
+  //KataGame fork (abscls-shfz.49): the ending head's chances, averaged in probability over the symmetries (as the
+  //policy is), then kept as logs. Nothing to do when the model has no such head.
+  hasEnding = others[0]->hasEnding;
+  if(hasEnding) {
+    for(int k = 0; k<NNPos::ENDING_CLASSES; k++) {
+      double sum = 0.0;
+      for(int i = 0; i<len; i++)
+        sum += exp((double)others[i]->endingLogProbs[k]);
+      endingLogProbs[k] = (float)log(sum / len);
+    }
   }
   auto averageOf = [&](float* NNOutput::* field, size_t n) {
     float* avg = NULL;
@@ -654,6 +671,10 @@ NNOutput& NNOutput::operator=(const NNOutput& other) {
   hasIntrinsic = other.hasIntrinsic;
   intrinsicA = other.intrinsicA;
   intrinsicB = other.intrinsicB;
+  //KataGame fork (abscls-shfz.49): the ending head's outputs, only when the model has the head.
+  hasEnding = other.hasEnding;
+  if(hasEnding)
+    std::copy(other.endingLogProbs, other.endingLogProbs + NNPos::ENDING_CLASSES, endingLogProbs);
   delete[] auxMap;
   auxMap = copyOrNull(other.auxMap, (size_t)NUM_AUX_MAP_CHANNELS * nnXLen * nnYLen);
   delete[] auxValues;
@@ -669,6 +690,23 @@ NNOutput& NNOutput::operator=(const NNOutput& other) {
   return *this;
 }
 
+
+void NNOutput::endingLogSoftmax(float* logits, double scale) {
+  double scaled[NNPos::ENDING_OUTPUT_LEN];
+  double maxLogit = -std::numeric_limits<double>::infinity();
+  for(int k = 0; k<NNPos::ENDING_CLASSES; k++) {
+    scaled[k] = logits[k] * scale;
+    if(!std::isfinite(scaled[k]))
+      throw StringError("Got nonfinite for nneval ending logit " + Global::intToString(k));
+    maxLogit = std::max(maxLogit, scaled[k]);
+  }
+  double sum = 0.0;
+  for(int k = 0; k<NNPos::ENDING_CLASSES; k++)
+    sum += std::exp(scaled[k] - maxLogit);
+  const double logSum = std::log(sum);
+  for(int k = 0; k<NNPos::ENDING_CLASSES; k++)
+    logits[k] = (float)(scaled[k] - maxLogit - logSum);
+}
 
 NNOutput::~NNOutput() {
   if(whiteOwnerMap != NULL) {

@@ -522,6 +522,13 @@ struct Search {
     int symmetry
   ) const;
 
+  //KataGame fork (abscls-shfz.49): the ending head's chances (NNOutput::endingLogProbs) averaged over the tree below
+  //node, with the weights of the ownership's average (getAverageTreeOwnership), in the view of the player pla. node is
+  //the root (firstMove Board::NULL_LOC) or the root's child by firstMove. A terminal node, which has no network output,
+  //gives the class of the rules' end (BoardHistory::rulesEnd, GameInterface::endingClass): the walk replays the moves
+  //from the root to reach it. Fills logAverage with the log of each class's average (-infinity for a class with no
+  //weight) and returns true, or returns false when the root's evaluation has no ending head. Call it after a search.
+  bool getAverageTreeEnding(Player pla, const SearchNode* node, Loc firstMove, std::vector<double>& logAverage) const;
 
   std::pair<double,double> getShallowAverageShorttermWLAndScoreError(const SearchNode* node = NULL) const;
   bool getSharpScore(const SearchNode* node, double& ret) const;
@@ -532,7 +539,10 @@ struct Search {
     int analysisPVLen, bool preventEncore, bool includePolicy,
     bool includeOwnership, bool includeOwnershipStdev, bool includeMovesOwnership, bool includeMovesOwnershipStdev, bool includePVVisits,
     bool includeNoResultValue,
-    nlohmann::json& ret
+    nlohmann::json& ret,
+    //KataGame fork (abscls-shfz.49): add "endingLog", getAverageTreeEnding's array in the perspective's view, to the
+    //root and to each move, when the root's evaluation has the ending head.
+    bool includeEnding = false
   ) const;
 
 
@@ -895,6 +905,8 @@ private:
     std::unordered_set<const SearchNode*>& graphPath,
     Func& averaging
   ) const;
+  struct EndingWalk;
+  bool traverseTreeForEnding(EndingWalk& walk, double desiredProp, const SearchNode* node) const;
   template<typename Func>
   double traverseTreeForOwnershipChildren(
     double minProp,

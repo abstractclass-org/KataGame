@@ -201,6 +201,43 @@ def test_the_exported_network_has_no_head(tmp_path):
     assert with_head == plain
 
 
+def export_with_flag(tmp_path, model, ending_head):
+    """export_header with the exporter's -ending-head (abscls-shfz.49) on or off."""
+    import test_diversity_members as members
+    saved = dict(members.export.args)
+    members.export.args["ending_head"] = ending_head
+    try:
+        return export_header(tmp_path, {"model": model.state_dict(), "config": model.config})
+    finally:
+        members.export.args.clear()
+        members.export.args.update(saved)
+
+
+def test_the_flag_writes_the_head_after_the_rest_and_option_c(tmp_path):
+    model = model_of("endingsgame", "ending", kind="b6c96")
+    plain = export_with_flag(tmp_path / "plain", model, False)
+    flagged = export_with_flag(tmp_path / "flag", model, True)
+    i = plain.index(b"model.value_head")
+    assert [int(x) for x in plain[i + 1:i + 4]][2] == 0
+    assert [int(x) for x in flagged[i + 1:i + 4]][2] == 1
+    # The file begins with the file without the flag, byte for byte, but for option C: the head's two blocks come
+    # after the value head's last layer, which ends the plain file.
+    lines = list(plain)
+    lines[i + 3] = b"1"
+    prefix = b"\n".join(lines)
+    data = b"\n".join(flagged)
+    assert data[:len(prefix)] == prefix
+    rest = data[len(prefix):].split(b"\n")
+    assert rest[:3] == [b"model.value_head.linear_ending",
+                        str(model.value_head.linear_ending.in_features).encode(), b"6"]
+    assert b"model.value_head.bias_ending" in rest
+
+
+def test_the_flag_refuses_a_model_without_the_head(tmp_path):
+    with pytest.raises(AssertionError, match="no ending head"):
+        export_with_flag(tmp_path, model_of("endingsgame", kind="b6c96"), True)
+
+
 def test_the_loss_groups_add_up_with_the_head():
     model = model_of("endingsgame", "ending")
     model.train()

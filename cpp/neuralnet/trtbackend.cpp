@@ -198,6 +198,12 @@ bool NeuralNet::computesIntrinsicHead(const ComputeContext* computeContext) {
   return false;
 }
 
+//KataGame fork (abscls-shfz.49): the ending head (NNOutput::hasEnding): the GPU backends' code is abscls-shfz.50's.
+bool NeuralNet::computesEndingHead(const ComputeContext* computeContext) {
+  (void)computeContext;
+  return false;
+}
+
 LoadedModel* NeuralNet::loadModelFile(const string& file, const string& expectedSha256) {
   LoadedModel* loadedModel = new LoadedModel(file, expectedSha256);
   return loadedModel;

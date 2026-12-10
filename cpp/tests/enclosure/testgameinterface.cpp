@@ -319,6 +319,7 @@ struct WithEndings {
   static int ending_class(const GameInterface::GameEnd& end, int mover) {
     return end.result == (mover == 0 ? 1 : -1) ? 0 : 1;
   }
+  static int ending_class_flip(int c) { return 1 - c; }
 };
 }  // namespace stub
 
@@ -524,6 +525,13 @@ static void checkOptionalMembers() {
          GameInterface::endingClass<stub::WithEndings>(end, 0) != 0 ||
          GameInterface::endingClass<stub::WithEndings>(end, 1) != 1)
         fail("the ending's class: none by default, and the game's own in the mover's view");
+      //The class in the other player's view (ending_class_flip): none by default, the game's own: the mover's class
+      //read by the other player.
+      if(GameInterface::endingClassFlip<E>(0) != -1 ||
+         GameInterface::endingClassFlip<stub::WithEndings>(0) != 1 ||
+         GameInterface::endingClassFlip<stub::WithEndings>(GameInterface::endingClass<stub::WithEndings>(end, 0)) !=
+           GameInterface::endingClass<stub::WithEndings>(end, 1))
+        fail("the ending's class in the other view: none by default, and the game's own");
     }
     for(const double komi : {-0.5, 0.0, 0.5, 2.0}) {
       const GameInterface::GameEnd end = GameInterface::gameEnd<S>(stub::Position(), komi);

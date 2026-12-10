@@ -31,6 +31,9 @@
 //                                               the network's raw outputs against this dump)
 //   intrinsic <A> <B>                      (KataGame fork, 2026-10-29: AZdb's intrinsic value head, for a model that
 //                                          has it, returns of the member that need no view)
+//   ending <log-chance> ...                (KataGame fork, abscls-shfz.49: the ending head, for a model that has it,
+//                                          the log of each class's chance in the player to move's view, NNOutput's
+//                                          endingLogProbs; a dump of a model without it is as before)
 // KataGame fork (2026-10-29): MEMBER (default 0) is AZdb's member of the evaluations (MiscNNInputParams::diversityMember),
 // the latent of a model of the inputs version 14; the other models read none.
 // ownership: computed at the search's root, reported, and not used to choose a move:
@@ -193,6 +196,12 @@ int main(int argc, char** argv) {
       }
       if(o.hasIntrinsic)
         out << "intrinsic " << o.intrinsicA << " " << o.intrinsicB << "\n";
+      if(o.hasEnding) {
+        out << "ending";
+        for(int k = 0; k < NNPos::ENDING_CLASSES; k++)
+          out << " " << o.endingLogProbs[k];
+        out << "\n";
+      }
     }
     if(ownership) {
       out << "owner";

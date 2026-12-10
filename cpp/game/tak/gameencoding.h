@@ -304,6 +304,8 @@ struct GameEncoding {
     default: return 5;  // FIFTY_DRAW
     }
   }
+  // The class in the other player's view: a road or a flat win of one is the other's loss of the same kind.
+  static int ending_class_flip(int c) { return c <= 3 ? c ^ 1 : c; }
 
   // 9,181 slots on 6 x 6, of which a position has about 100 legal: the soft policy's floor is on these alone.
   static constexpr bool LEGAL_MOVES_IN_ROWS = true;

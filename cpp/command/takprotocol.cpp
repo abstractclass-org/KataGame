@@ -1,5 +1,5 @@
 // Tak's engine protocol, Takumi's: Enclosure's and Blueprints' (command/enclosureprotocol.cpp,
-// command/blueprintsprotocol.cpp, the engine repository's docs/design/04-notation-and-protocol.md), version 0.8.2, with
+// command/blueprintsprotocol.cpp, the engine repository's docs/design/04-notation-and-protocol.md), version 0.8.3, with
 // Tak's fields and PTN's moves. See takprotocol.h. The engine repository's games/tak/docs/design/12-browser-module.md
 // gives the fields and the reasons.
 //
@@ -76,6 +76,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <fstream>
 #include <functional>
 #include <iterator>
@@ -101,8 +102,11 @@ namespace {
 // (describe gives the check, and the analysis of a position that no game reaches is refused with the reasons), and
 // 0.8.1 for the review's facts: describe's and describe_game's optional "facts", which a request without it does not
 // change. It has no views of the board, so a query's "rootViews" changes nothing. Its "drawChance" is a field that a
-// client of 0.8.0 does not know, and ignores. 0.8.2 accepts the move "pass" (passTurn), which 0.8.1 refused.
-const char* PROTOCOL = "0.8.2";
+// client of 0.8.0 does not know, and ignores. 0.8.2 accepts the move "pass" (passTurn), which 0.8.1 refused. 0.8.3
+// adds the road chances, "roadWinChance" and "roadLossChance", to the root and each move of an analysis, and to the
+// trained list, when the network has the ending head and the backend computes it (abscls-shfz.49). A client of 0.8.2
+// ignores them.
+const char* PROTOCOL = "0.8.3";
 // The first build that searched as this one does (design 04, "The same search"), given as each reply's "search". A
 // change that can alter an analysis reply sets it to "", and the build then names itself. After that build's release,
 // it takes the released build's name.
@@ -861,7 +865,13 @@ json modelInfo() {
 json queryVersion(const json& q) {
   // The outputs that Tak's networks train: the draw is a class of its own, and the score trains on flat endings. The
   // lead is off, so scoreLead is not trained (games/tak/docs/design/06-heads-and-results.md, "Decision: the result").
-  const json trained = json::array({"winrate", "drawChance", "scoreSelfplay", "scoreStdev", "policy", "ownership"});
+  json trained = json::array({"winrate", "drawChance", "scoreSelfplay", "scoreStdev", "policy", "ownership"});
+  // The road chances come from the ending head, which only some networks have (design 12, "Decision: the road chances
+  // and the lead").
+  if(E.nnEval != nullptr && E.nnEval->computesEndingHead()) {
+    trained.push_back("roadWinChance");
+    trained.push_back("roadLossChance");
+  }
   // The games that the network trains on: the sizes, the opening and each size's komi (the means of its draws, and the
   // range that a komi is clipped to), as Tak's run sets them (games/tak/docs/design/04-board-sizes-and-komi.md,
   // selfplay_tak.cfg). A site refuses a game outside them.
@@ -984,6 +994,39 @@ void renameFields(json& j) {
   j.erase("scoreMean");
 }
 
+// The road chances of design 12 ("Decision: the road chances and the lead"), from the search's average of the ending
+// head (Search::getAverageTreeEnding: "endingLog", the log of each class's chance from White's side, Tak's classes:
+// 0 White's road, 1 Black's road, 2 White's flat win, 3 Black's flat win, 4 a flat tie, 5 the 50-ply rule), scaled to
+// the searched win and loss: roadWinChance = W x P(White's road) / (P(White's road) + P(White's flat win)), with
+// W = winrate - drawChance / 2, and roadLossChance alike with Black's and L = 1 - winrate - drawChance / 2. Each ratio
+// is the stable softmax of the two log-chances. Call it after renameFields. The array goes.
+static_assert(NNPos::ENDING_CLASSES == 6, "Tak's six ending classes (game/tak/gameencoding.h)");
+void addRoadChances(json& j) {
+  if(!j.contains("endingLog"))
+    return;
+  const vector<double> logs = j["endingLog"].get<vector<double>>();
+  j.erase("endingLog");
+  if(logs.size() != (size_t)NNPos::ENDING_CLASSES || !j.contains("winrate") || !j.contains("drawChance"))
+    throw StringError("the ending head's average has " + std::to_string(logs.size()) + " classes, or no win chance");
+  const double winrate = j["winrate"].get<double>();
+  const double draw = j["drawChance"].get<double>();
+  const double win = std::max(0.0, winrate - draw / 2.0);
+  const double loss = std::max(0.0, 1.0 - winrate - draw / 2.0);
+  // The share of the road in one player's win, from the two log-chances: m = max(r, f), exp(r - m) / (exp(r - m) +
+  // exp(f - m)). Both -infinity (neither ending anywhere in the tree) is an error, unless the win is 0.
+  auto roadShare = [](double r, double f, double chance) {
+    const double m = std::max(r, f);
+    if(std::isnan(r) || std::isnan(f) || m > 1e-9 || (m == -std::numeric_limits<double>::infinity() && chance > 0.0))
+      throw StringError("the ending head's average gives no ratio of road to flat win");
+    if(m == -std::numeric_limits<double>::infinity())
+      return 0.0;
+    const double er = exp(r - m), ef = exp(f - m);
+    return er / (er + ef);
+  };
+  j["roadWinChance"] = Global::roundDynamic(win * roadShare(logs[0], logs[2], win), 8);
+  j["roadLossChance"] = Global::roundDynamic(loss * roadShare(logs[1], logs[3], loss), 8);
+}
+
 // The query's "seed" as text (default 0): a string as it is, a non-negative integer in decimal (analyze checks it).
 string seedText(const json& q) {
   const json* s = field(q, "seed");
@@ -999,13 +1042,18 @@ json analysisReply(const json& q, const Game& g, bool during) {
       pvLen = std::max(0, l->get<int>());
   json out;
   // White's side (KataGo's Black), and each move's and the root's draw share (includeNoResultValue).
+  // The ending head's averages, for the road chances, when the network has the head (abscls-shfz.49).
+  const bool ending = E.nnEval->computesEndingHead();
   if(!E.search->getAnalysisJson(P_BLACK, pvLen, false, false, flag(q, "includeOwnership"), false,
-                                flag(q, "includeMovesOwnership"), false, flag(q, "includePVVisits"), true, out))
+                                flag(q, "includeMovesOwnership"), false, flag(q, "includePVVisits"), true, out, ending))
     return errorReply(q["id"], {"", "the search gave no analysis"});
-  for(json& mi : out["moveInfos"])
+  for(json& mi : out["moveInfos"]) {
     renameFields(mi);
+    addRoadChances(mi);
+  }
   json rootInfo = std::move(out["rootInfo"]);
   renameFields(rootInfo);
+  addRoadChances(rootInfo);
   rootInfo["currentPlayer"] = PLAYERS[g.pla() == P_BLACK ? 0 : 1];
   json reply = {
     {"id", q["id"]}, {"isDuringSearch", during}, {"turnNumber", g.played}, {"engine", engineTag()},

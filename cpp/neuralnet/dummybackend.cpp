@@ -50,6 +50,12 @@ bool NeuralNet::computesIntrinsicHead(const ComputeContext* computeContext) {
   return false;
 }
 
+//KataGame fork (abscls-shfz.49): the ending head (NNOutput::hasEnding): this backend does not compute it.
+bool NeuralNet::computesEndingHead(const ComputeContext* computeContext) {
+  (void)computeContext;
+  return false;
+}
+
 LoadedModel* NeuralNet::loadModelFile(const string& file, const string& expectedSha256) {
   (void)file;
   (void)expectedSha256;

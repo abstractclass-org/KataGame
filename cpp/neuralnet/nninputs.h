@@ -38,6 +38,11 @@ namespace NNPos {
   constexpr double SCORE_TARGET_CAP = (MAX_BOARD_AREA + EXTRA_SCORE_DISTR_RADIUS) * SCORE_SCALE;
   //Used various places we clip komi beyond board area.
   constexpr float KOMI_CLIP_RADIUS = 20.0f;
+  //KataGame fork (abscls-shfz.49): the classes of the game's endings (GameInterface::endingClasses, 0 in a game
+  //without them), the outputs of a model's ending head (ValueHeadDesc::endingVersion), and the length of
+  //NNOutput::endingLogProbs (at least 1, so a game without them pays one float).
+  constexpr int ENDING_CLASSES = GameInterface::endingClasses<GameEncoding>();
+  constexpr int ENDING_OUTPUT_LEN = ENDING_CLASSES > 0 ? ENDING_CLASSES : 1;
 
   inline int xyToPos(int x, int y, int nnXLen) { return y * nnXLen + x; }
   //A point's index in a spatial plane (KataGo's locToPos for points; locToPos is for moves here).
@@ -471,8 +476,15 @@ struct NNOutput {
   //side: no sign changes with the player. hasIntrinsic is false when the model has no such head, or the backend does
   //not compute it (the CUDA and Eigen backends do).
   bool hasIntrinsic;
+  //KataGame fork (abscls-shfz.49): the ending head (ValueHeadDesc::endingVersion): the log of each class's chance,
+  //NNPos::ENDING_CLASSES of them in the encoding part's order (GameInterface: ending_class), from the player to
+  //move's view (the stable log-softmax of the raw logits, averaged over the symmetries in probability). hasEnding is
+  //false when the model has no such head or the backend does not compute it (only the Eigen backend does), and then
+  //nothing writes or reads endingLogProbs.
+  bool hasEnding;
   float intrinsicA;
   float intrinsicB;
+  float endingLogProbs[NNPos::ENDING_OUTPUT_LEN];
 
   //Enclosure fork (owner, 2026-10-04): the exported training-only outputs (ValueHeadDesc::auxVersion), when requested
   //(NNResultBuf::includeAuxOutputs) and the model has them, else NULL. Raw outputs (before any tanh, softmax or
@@ -507,6 +519,11 @@ struct NNOutput {
   NNOutput(const std::vector<std::shared_ptr<NNOutput>>& others);
 
   NNOutput& operator=(const NNOutput&);
+
+  //KataGame fork (abscls-shfz.49): the ending head's NNPos::ENDING_CLASSES raw logits, in place, times scale (the
+  //model's output scale), to their stable log-softmax: each logit less the largest, less the log of the sum of their
+  //exponents. Throws on a logit that is not finite, as NNEvaluator does on the value's.
+  static void endingLogSoftmax(float* logits, double scale);
 
   inline PolicyView policy() const {
     return PolicyView{NULL, policyMask, policyStart, legalProbs.data(), policyPassSlot, legalPos.data(), (int)legalPos.size()};

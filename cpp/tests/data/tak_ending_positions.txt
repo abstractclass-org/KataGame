@@ -1,0 +1,8 @@
+# Tak's positions for testendinghead (abscls-shfz.49): state LABEL KOMI TEXT (tests/enclosure/testpositions.h).
+# In each road- position, the player to move makes a road with one placement (e1, f1, or e2 for Black), so the
+# search's tree has a move that ends the game. The other two are positions of tak_positions.txt.
+state road-white-5 0 x5/x5/x5/2,2,2,2,x/1,1,1,1,x 1 5 0 -,-,-,-,-
+state road-black-5 0.5 x5/x5/x5/2,2,2,2,x/1,1,1,1,x 2 5 0 -,-,-,-,-
+state road-white-6 2 x6/x6/x6/x6/2,2,2,2,2,x/1,1,1,1,1,x 1 6 0 -,-,-,-,-
+state opening-5-2 0.5 x3,2,x/x2,1,x2/x5/x5/x5 1 2 0 c4,d5,-,-,-
+state opening-6-1 2 x6/x6/x6/x6/x,2,x4/x6 2 1 0 b2,-,-,-,-

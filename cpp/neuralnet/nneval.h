@@ -169,6 +169,10 @@ class NNEvaluator {
   //KataGame fork (2026-10-29): whether the model has that head and the backend computes it
   //(NeuralNet::computesIntrinsicHead). A search with AZdb's diversity term needs it (Search::diversityWeight).
   bool computesIntrinsicHead() const { return modelHasIntrinsic && NeuralNet::computesIntrinsicHead(computeContext); }
+  //KataGame fork (abscls-shfz.49): whether the model has the ending head (ValueHeadDesc::endingVersion), and whether
+  //the backend computes it too (NNOutput::hasEnding). The protocol reports the road chances only then.
+  bool hasEndingHead() const { return modelHasEnding; }
+  bool computesEndingHead() const { return modelHasEnding && NeuralNet::computesEndingHead(computeContext); }
   // The build-time max batch size: backend buffers are allocated for this many rows, and
   // fixed-shape backends (NeuralNet::BatchPolicy::FixedShape) pad every inference up to exactly
   // this many rows, so it is also the one input shape their sessions get compiled for.
@@ -350,6 +354,7 @@ class NNEvaluator {
   void finishScoreBelief(NNOutput& output) const;
   bool modelHasRegret;
   bool modelHasIntrinsic;
+  bool modelHasEnding;
 
   ModelPostProcessParams postProcessParams;
 

@@ -166,6 +166,7 @@ NNEvaluator::NNEvaluator(
     modelHasAux = desc.valueHead.auxVersion >= 1;
     modelHasRegret = !desc.valueHead.regretHeads.empty();
     modelHasIntrinsic = desc.valueHead.intrinsicVersion >= 1;
+    modelHasEnding = desc.valueHead.endingVersion >= 1;
     //Export stage 2: copied before createComputeContext, which may scale the model's weights for its backend.
     modelHasPolicyAux = modelHasAux && desc.policyHead.auxVersion >= 1;
     if(modelHasAux && desc.valueHead.auxVersion >= 2) {
@@ -202,6 +203,7 @@ NNEvaluator::NNEvaluator(
     modelHasPolicyAux = false;
     modelHasRegret = false;
     modelHasIntrinsic = false;
+    modelHasEnding = false;
     inputsVersion = NNModelVersion::getInputsVersion(modelVersion);
   }
 
@@ -1615,6 +1617,11 @@ void NNEvaluator::evaluate(
     buf.result->hasIntrinsic = resultWithoutOwnerMap->hasIntrinsic;
     buf.result->intrinsicA = resultWithoutOwnerMap->intrinsicA;
     buf.result->intrinsicB = resultWithoutOwnerMap->intrinsicB;
+    //KataGame fork (abscls-shfz.49): the ending head's chances, only when the model has the head.
+    buf.result->hasEnding = resultWithoutOwnerMap->hasEnding;
+    if(buf.result->hasEnding)
+      std::copy(resultWithoutOwnerMap->endingLogProbs, resultWithoutOwnerMap->endingLogProbs + NNPos::ENDING_CLASSES,
+                buf.result->endingLogProbs);
     testAssert(!includeOwnerMap || buf.result->whiteOwnerMap != NULL);
   }
   else {
@@ -2008,6 +2015,10 @@ void NNEvaluator::evaluate(
     buf.result->intrinsicA = (float)(buf.result->intrinsicA * postProcessParams.outputScaleMultiplier);
     buf.result->intrinsicB = (float)(buf.result->intrinsicB * postProcessParams.outputScaleMultiplier);
   }
+  //KataGame fork (abscls-shfz.49): the ending head's raw logits with the output scale, then their log-softmax.
+  //Nothing is done when the model has no such head (the backend leaves hasEnding false).
+  if(buf.result->hasEnding && !hadResultWithoutOwnerMap)
+    NNOutput::endingLogSoftmax(buf.result->endingLogProbs, postProcessParams.outputScaleMultiplier);
   if(buf.result->auxMap != NULL) {
     for(int c = 0; c<NNOutput::NUM_AUX_MAP_CHANNELS; c++)
       for(int pos = 0; pos<nnXLen*nnYLen; pos++) {

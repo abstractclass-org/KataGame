@@ -2504,6 +2504,9 @@ struct ValueHead {
   std::unique_ptr<MatBiasLayer> sbMixBias;
   //KataGame fork: AZdb's intrinsic value head, when the model has it.
   std::unique_ptr<IntrinsicHead> intrinsicHead;
+  //KataGame fork (abscls-shfz.49): the ending head, when the model has it.
+  std::unique_ptr<MatMulLayer> endingMul;
+  std::unique_ptr<MatBiasLayer> endingBias;
 
   ValueHead() = delete;
   ValueHead(const ValueHead&) = delete;
@@ -2537,6 +2540,10 @@ struct ValueHead {
     }
     if(desc.intrinsicVersion >= 1)
       intrinsicHead = std::make_unique<IntrinsicHead>(desc.intrinsicHead,nnX,nnY);
+    if(desc.endingVersion >= 1) {
+      endingMul = std::make_unique<MatMulLayer>(desc.endingMul);
+      endingBias = std::make_unique<MatBiasLayer>(desc.endingBias);
+    }
   }
 
   size_t requiredConvWorkspaceElts(size_t maxBatchSize) const {
@@ -2561,6 +2568,7 @@ struct ValueHead {
     TENSORMAP4* ownership,
     const AuxOutputs* aux,
     TENSORMAP2* intrinsic,  //KataGame fork: AZdb's outputs A and B, NULL unless the model has the head
+    TENSORMAP2* ending,  //KataGame fork (abscls-shfz.49): the ending head's logits, NULL unless the model has the head
     CONSTTENSORMAP3* mask,
     const float* maskSum,
     float* convWorkspace
@@ -2608,6 +2616,11 @@ struct ValueHead {
     //training rows, and the search will read it at its leaves).
     if(intrinsic != NULL)
       intrinsicHead->apply(handle, scratch, trunk, intrinsic, mask, maskSum, convWorkspace);
+    //KataGame fork (abscls-shfz.49): the ending head's logits from v2 (model_pytorch's linear_ending of outv2).
+    if(ending != NULL) {
+      endingMul->apply(&v2Out, ending);
+      endingBias->apply(ending);
+    }
   }
 };
 
@@ -2672,6 +2685,7 @@ struct Model {
     TENSORMAP4* ownership,
     const AuxOutputs* aux,  //Enclosure fork: the training-only outputs, NULL unless a row asks and the model has them
     TENSORMAP2* intrinsic,  //KataGame fork: AZdb's outputs A and B, NULL unless the model has the head
+    TENSORMAP2* ending,  //KataGame fork (abscls-shfz.49): the ending head's logits, NULL unless the model has the head
 
     TENSORMAP3* mask,
     float* maskSum,
@@ -2711,6 +2725,7 @@ struct Model {
       ownership,
       aux,
       intrinsic,
+      ending,
       mask,
       maskSum,
       convWorkspace
@@ -2730,6 +2745,7 @@ struct Buffers {
   TENSOR2 scoreValue;
   TENSOR4 ownership;
   TENSOR2 intrinsic;  //KataGame fork: AZdb's outputs A and B, 0 channels without the head
+  TENSOR2 ending;  //KataGame fork (abscls-shfz.49): the ending head's logits, 0 channels without the head
 
   TENSOR3 mask;
   vector<float> maskSum;
@@ -2751,6 +2767,7 @@ struct Buffers {
     scoreValue(desc.numScoreValueChannels, maxBatchSize),
     ownership(desc.numOwnershipChannels, nnXLen, nnYLen, maxBatchSize),
     intrinsic(desc.valueHead.intrinsicVersion >= 1 ? desc.valueHead.intrinsicHead.mul3.outChannels : 0, maxBatchSize),
+    ending(desc.valueHead.endingVersion >= 1 ? desc.valueHead.endingMul.outChannels : 0, maxBatchSize),
 
     mask(nnXLen, nnYLen, maxBatchSize),
     maskSum(maxBatchSize),
@@ -2870,6 +2887,12 @@ bool NeuralNet::computesAuxOutputs(const ComputeContext* computeContext) {
 
 //KataGame fork (2026-10-29): the heads compute AZdb's intrinsic value head at every evaluation.
 bool NeuralNet::computesIntrinsicHead(const ComputeContext* computeContext) {
+  (void)computeContext;
+  return true;
+}
+
+//KataGame fork (abscls-shfz.49): the heads compute the ending head at every evaluation of a model that has it.
+bool NeuralNet::computesEndingHead(const ComputeContext* computeContext) {
   (void)computeContext;
   return true;
 }
@@ -3020,6 +3043,7 @@ void NeuralNet::getOutput(
   MAP2(scoreValue);
   MAP4(ownership);
   MAP2(intrinsic);
+  MAP2(ending);
   MAP3(mask);
   vector<float>& maskSum = buffers.maskSum;
   computeMaskSum(&mask,maskSum.data());
@@ -3071,6 +3095,7 @@ void NeuralNet::getOutput(
     &ownership,
     wantAux ? &aux : NULL,
     valueHead.intrinsicHead != nullptr ? &intrinsic : NULL,
+    valueHead.endingMul != nullptr ? &ending : NULL,
     &mask,
     maskSum.data(),
     convWorkspace.data()
@@ -3170,6 +3195,13 @@ void NeuralNet::getOutput(
     if(output->hasIntrinsic) {
       output->intrinsicA = intrinsic.data()[row * 2];
       output->intrinsicB = intrinsic.data()[row * 2 + 1];
+    }
+    //KataGame fork (abscls-shfz.49): the ending head's raw logits (NNEvaluator scales them and takes the log-softmax).
+    output->hasEnding = valueHead.endingMul != nullptr;
+    if(output->hasEnding) {
+      testAssert(ending.dimension(0) == NNPos::ENDING_CLASSES);
+      std::copy(ending.data() + (size_t)row * NNPos::ENDING_CLASSES,
+                ending.data() + (size_t)(row + 1) * NNPos::ENDING_CLASSES, output->endingLogProbs);
     }
 
     if(modelVersion >= 9) {
@@ -3458,7 +3490,7 @@ void enclosureEigenRawOutput(
   vector<float>& convWorkspace = buffers.convWorkspace;
   computeHandle->model->apply(
     &computeHandle->handleInternal, computeHandle->scratch.get(), &input, &inputGlobal, NULL, &trunk, &policyPass,
-    &policy, &value, &scoreValue, &ownership, NULL, NULL, &mask, maskSum.data(), convWorkspace.data()
+    &policy, &value, &scoreValue, &ownership, NULL, NULL, NULL, &mask, maskSum.data(), convWorkspace.data()
   );
 
   std::copy(policyPass.data(), policyPass.data() + size_t(rows) * P, policyPassOut);

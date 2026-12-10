@@ -300,12 +300,15 @@
  *                           after komi and the 50-ply rule. Default: false, KataGo's rule: a draw is
  *                           drawEquivalentWinsForWhite wins, and the evaluator removes the output unless the rules have
  *                           a simple ko or territory scoring (drawsAsNoResult).
- *   ENDING_CLASSES, ending_class(end, mover)
- *                           int, int: the classes of the game's endings, for a game whose targets differ by ending: a
+ *   ENDING_CLASSES, ending_class(end, mover), ending_class_flip(c)
+ *                           int, int, int: the classes of the game's endings, for a game whose targets differ by ending: a
  *                           road of Tak gives no score, and its flat count no road. ending_class gives the class, 0 to
  *                           ENDING_CLASSES - 1, of the rules' end (the GameEnd of game_end, which the game then gives,
  *                           each end with its kind) in the view of the player mover, 0 or 1: a win's class is not a
- *                           loss's. The training rows of such a game (TrainingWriteBuffers::addRow):
+ *                           loss's. ending_class_flip gives the class c of one player's view in the other player's view
+ *                           (a win's class is the loss's of the same kind): the search's average of the ending head
+ *                           (Search::getAverageTreeEnding) turns each node's view to the root's with it.
+ *                           The training rows of such a game (TrainingWriteBuffers::addRow):
  *                           - hold the ending's class for the row's mover in the global target G76, and the value's
  *                             weight in G77. Without the rules' end (a game at the move cap, a side position) G77 is
  *                             0. The game's training_targets leaves both to the front.
@@ -315,7 +318,7 @@
  *                             no result none. C33, C34, C68 and C69 follow the slots that training_targets returns.
  *                           The trainer then weighs what C27 weighs beside the score and C0 by the value's weight
  *                           (metrics_pytorch, katago/train/games: ENDING_CLASSES), and a model can have an ending head.
- *                           A game gives both or neither. Default: none, and KataGo's rule: C27 on every row with the
+ *                           A game gives all three or none. Default: none, and KataGo's rule: C27 on every row with the
  *                           game's end, and no target but the policy's and the value's in a no result (endingClasses,
  *                           endingClass).
  *   LEGAL_MOVES_IN_ROWS     bool: true for a game whose training rows hold the moves that the rules make legal in the
@@ -976,6 +979,7 @@ namespace encoding {
   GAMEINTERFACE_DETECT(HasDrawsAsNoResult, bool, std::integral_constant<bool, G::DRAWS_AS_NO_RESULT>::value)
   GAMEINTERFACE_DETECT(HasEndingClasses, int, std::integral_constant<int, G::ENDING_CLASSES>::value)
   GAMEINTERFACE_DETECT(HasEndingClass, int, G::ending_class(std::declval<const GameEnd&>(), 0))
+  GAMEINTERFACE_DETECT(HasEndingClassFlip, int, G::ending_class_flip(0))
   GAMEINTERFACE_DETECT(HasLegalMovesInRows, bool, std::integral_constant<bool, G::LEGAL_MOVES_IN_ROWS>::value)
   template<class G, class = void> struct HasCanonicalActionMap : std::false_type {};
   template<class G> struct HasCanonicalActionMap<G, std::enable_if_t<std::is_convertible<
@@ -1048,6 +1052,15 @@ template<class E> int endingClass(const GameEnd& end, int mover) {
     return E::ending_class(end, mover);
   else {
     (void)end; (void)mover;
+    return -1;
+  }
+}
+//The class c of one player's view in the other player's view (ending_class_flip): the game's, else -1, none.
+template<class E> int endingClassFlip(int c) {
+  if constexpr(encoding::HasEndingClassFlip<E>::value)
+    return E::ending_class_flip(c);
+  else {
+    (void)c;
     return -1;
   }
 }
@@ -1201,9 +1214,10 @@ template<class E> constexpr bool checkEncoding() {
   static_assert(extendedSpatialInputs<E>() >= 0 && extendedGlobalInputs<E>() >= 0,
                 "game interface, encoding part: the extended inputs are 0 or more");
   static_assert(turnGlobalInputs<E>() >= 0, "game interface, encoding part: the turn inputs are 0 or more");
-  static_assert(HasEndingClasses<E>::value == HasEndingClass<E>::value,
-                "game interface, encoding part: the game gives both ENDING_CLASSES (constexpr int) and "
-                "ending_class(const GameEnd&, int mover) -> int, or neither");
+  static_assert(HasEndingClasses<E>::value == HasEndingClass<E>::value &&
+                HasEndingClasses<E>::value == HasEndingClassFlip<E>::value,
+                "game interface, encoding part: the game gives all of ENDING_CLASSES (constexpr int), "
+                "ending_class(const GameEnd&, int mover) -> int and ending_class_flip(int) -> int, or none");
   if constexpr(HasRules<E>::value && HasEndingClasses<E>::value)
     static_assert(E::ENDING_CLASSES > 0 && hasGameEnd<typename E::Rules>(),
                   "game interface, encoding part: ENDING_CLASSES is positive, and the rules part gives game_end, whose "

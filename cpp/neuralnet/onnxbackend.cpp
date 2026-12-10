@@ -353,6 +353,12 @@ bool NeuralNet::computesIntrinsicHead(const ComputeContext* computeContext) {
   return false;
 }
 
+//KataGame fork (abscls-shfz.49): the ending head (NNOutput::hasEnding): this backend does not compute it.
+bool NeuralNet::computesEndingHead(const ComputeContext* computeContext) {
+  (void)computeContext;
+  return false;
+}
+
 //--------------------------------------------------------------
 // Helper: list the short device names an OpenVINO device_type string can run on, dropping
 // device index suffixes and the qualifier of a composite (AUTO/MULTI/HETERO) string.
