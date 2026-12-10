@@ -1010,6 +1010,8 @@ void addRoadChances(json& j) {
     throw StringError("the ending head's average has " + std::to_string(logs.size()) + " classes, or no win chance");
   const double winrate = j["winrate"].get<double>();
   const double draw = j["drawChance"].get<double>();
+  if(!std::isfinite(winrate) || !std::isfinite(draw))
+    throw StringError("Cannot scale road chances to a nonfinite win or draw chance");
   const double win = std::max(0.0, winrate - draw / 2.0);
   const double loss = std::max(0.0, 1.0 - winrate - draw / 2.0);
   // The share of the road in one player's win, from the two log-chances: m = max(r, f), exp(r - m) / (exp(r - m) +

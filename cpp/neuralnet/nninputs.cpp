@@ -462,6 +462,24 @@ NNOutput::NNOutput(const vector<shared_ptr<NNOutput>>& others) {
   }
   nnHash = others[0]->nnHash;
 
+  //KataGame fork (abscls-shfz.49): average ending probabilities with log-mean-exp, before allocating other outputs.
+  //Nothing is done when the model has no ending head.
+  hasEnding = others[0]->hasEnding;
+  if(hasEnding) {
+    for(int k = 0; k<NNPos::ENDING_CLASSES; k++) {
+      double maxLogProb = -std::numeric_limits<double>::infinity();
+      for(int i = 0; i<len; i++) {
+        if(!others[i]->hasEnding || !std::isfinite(others[i]->endingLogProbs[k]))
+          throw StringError("Cannot average a missing or nonfinite ending output");
+        maxLogProb = std::max(maxLogProb, (double)others[i]->endingLogProbs[k]);
+      }
+      double sum = 0.0;
+      for(int i = 0; i<len; i++)
+        sum += exp((double)others[i]->endingLogProbs[k] - maxLogProb);
+      endingLogProbs[k] = (float)(maxLogProb + log(sum / len));
+    }
+  }
+
   whiteWinProb = 0.0f;
   whiteLossProb = 0.0f;
   whiteNoResultProb = 0.0f;
@@ -538,17 +556,6 @@ NNOutput::NNOutput(const vector<shared_ptr<NNOutput>>& others) {
     swingRanking += others[i]->swingRanking / floatLen;
     intrinsicA += others[i]->intrinsicA / floatLen;
     intrinsicB += others[i]->intrinsicB / floatLen;
-  }
-  //KataGame fork (abscls-shfz.49): the ending head's chances, averaged in probability over the symmetries (as the
-  //policy is), then kept as logs. Nothing to do when the model has no such head.
-  hasEnding = others[0]->hasEnding;
-  if(hasEnding) {
-    for(int k = 0; k<NNPos::ENDING_CLASSES; k++) {
-      double sum = 0.0;
-      for(int i = 0; i<len; i++)
-        sum += exp((double)others[i]->endingLogProbs[k]);
-      endingLogProbs[k] = (float)log(sum / len);
-    }
   }
   auto averageOf = [&](float* NNOutput::* field, size_t n) {
     float* avg = NULL;
@@ -704,8 +711,11 @@ void NNOutput::endingLogSoftmax(float* logits, double scale) {
   for(int k = 0; k<NNPos::ENDING_CLASSES; k++)
     sum += std::exp(scaled[k] - maxLogit);
   const double logSum = std::log(sum);
-  for(int k = 0; k<NNPos::ENDING_CLASSES; k++)
+  for(int k = 0; k<NNPos::ENDING_CLASSES; k++) {
     logits[k] = (float)(scaled[k] - maxLogit - logSum);
+    if(!std::isfinite(logits[k]))
+      throw StringError("Got nonfinite for nneval ending log-chance " + Global::intToString(k));
+  }
 }
 
 NNOutput::~NNOutput() {

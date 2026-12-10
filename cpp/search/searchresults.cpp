@@ -1973,6 +1973,8 @@ static void accumulateEndingOutput(
   for(int k = 0; k < NNPos::ENDING_CLASSES; k++) {
     //Class k of pla's view is class flip(k) of the other player's view.
     const int c = nodePla == pla ? k : GameInterface::endingClassFlip<GameEncoding>(k);
+    if(c < 0 || c >= NNPos::ENDING_CLASSES || !std::isfinite(nnOutput->endingLogProbs[c]))
+      throw StringError("Search::getAverageTreeEnding: invalid ending class or nonfinite ending output");
     logSum[k] = logAddExp(logSum[k], logProp + nnOutput->endingLogProbs[c]);
   }
 }
@@ -1987,11 +1989,12 @@ bool Search::traverseTreeForEnding(EndingWalk& walk, double desiredProp, const S
     BoardHistory history = rootHistory;
     for(const std::pair<Loc,Player>& move : walk.path)
       history.makeBoardMoveAssumeLegal(board, move.first, move.second, rootKoHashTable);
+    //As the ownership's walk: an unfinished node with no evaluation gives its weight to its parent.
     if(!history.isGameFinished)
       return false;
     const int c = GameInterface::endingClass<GameEncoding>(history.rulesEnd, Board::indexOfPlayer(walk.pla));
     if(c < 0 || c >= NNPos::ENDING_CLASSES)
-      return false;
+      throw StringError("Search::getAverageTreeEnding: the rules gave an invalid ending class");
     walk.logSum[c] = logAddExp(walk.logSum[c], log(desiredProp));
     return true;
   }
@@ -2011,8 +2014,6 @@ bool Search::traverseTreeForEnding(EndingWalk& walk, double desiredProp, const S
   }
 
   std::vector<double> childWeights;
-  std::vector<const SearchNode*> childNodes;
-  std::vector<Loc> childMoves;
   double relativeChildrenWeightSum = 0.0;
   double childrenWeightSum = 0.0;
   for(int i = 0; i < childrenCapacity; i++) {
@@ -2022,8 +2023,6 @@ bool Search::traverseTreeForEnding(EndingWalk& walk, double desiredProp, const S
       break;
     const double childWeight = child->stats.getChildWeight(childPointer.getEdgeVisits());
     childWeights.push_back(childWeight);
-    childNodes.push_back(child);
-    childMoves.push_back(childPointer.getMoveLoc());
     relativeChildrenWeightSum += childWeight * childWeight;
     childrenWeightSum += childWeight;
   }
@@ -2033,15 +2032,15 @@ bool Search::traverseTreeForEnding(EndingWalk& walk, double desiredProp, const S
   if(desiredPropFromChildren <= 0.0 || relativeChildrenWeightSum <= 0.0)
     selfProp += desiredPropFromChildren;
   else {
-    for(size_t i = 0; i < childNodes.size(); i++) {
+    for(size_t i = 0; i < childWeights.size(); i++) {
       const double desiredPropFromChild =
         childWeights[i] * childWeights[i] / relativeChildrenWeightSum * desiredPropFromChildren;
       if(desiredPropFromChild < walk.pruneProp) {
         selfProp += desiredPropFromChild;
         continue;
       }
-      walk.path.push_back(std::make_pair(childMoves[i], node->nextPla));
-      const bool accumulated = traverseTreeForEnding(walk, desiredPropFromChild, childNodes[i]);
+      walk.path.push_back(std::make_pair(children[i].getMoveLoc(), node->nextPla));
+      const bool accumulated = traverseTreeForEnding(walk, desiredPropFromChild, children[i].getIfAllocated());
       walk.path.pop_back();
       if(!accumulated)
         selfProp += desiredPropFromChild;

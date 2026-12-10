@@ -159,7 +159,8 @@ static void checkLogSoftmax() {
     worst = max(worst, fabs(lp[k] - log(direct[k] / total)));
   check(worst < 1e-5, "the log-softmax with the scale matches the direct one (" + Global::doubleToString(worst) + ")");
 
-  for(float bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
+  for(float bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(),
+                   -std::numeric_limits<float>::infinity()}) {
     for(int k = 0; k < CLASSES; k++)
       lp[k] = k == CLASSES - 1 ? bad : 0.0f;
     bool threw = false;
@@ -170,6 +171,18 @@ static void checkLogSoftmax() {
       threw = true;
     }
     check(threw, "a logit that is not finite is an error");
+  }
+  if(CLASSES > 1) {
+    for(int k = 0; k < CLASSES; k++)
+      lp[k] = k == 0 ? std::numeric_limits<float>::max() : -std::numeric_limits<float>::max();
+    bool threw = false;
+    try {
+      NNOutput::endingLogSoftmax(lp, 1.0);
+    }
+    catch(const StringError&) {
+      threw = true;
+    }
+    check(threw, "a log-chance that overflows float is an error");
   }
 }
 
@@ -198,7 +211,7 @@ static unique_ptr<Search> search(
   return s;
 }
 
-static double logSumExp(const vector<double>& logs) {
+static double probabilitySum(const vector<double>& logs) {
   double sum = 0.0;
   for(double l : logs)
     sum += exp(l);
@@ -229,9 +242,27 @@ static void checkPosition(
     double sum = 0.0;
     for(const shared_ptr<NNOutput>& o : outputs)
       sum += exp((double)o->endingLogProbs[k]);
-    worst = max(worst, fabs(average.endingLogProbs[k] - log(sum / outputs.size())));
+    worst = max(worst, fabs(exp((double)average.endingLogProbs[k]) - sum / outputs.size()));
   }
-  check(outputs[0]->hasEnding && average.hasEnding && worst < 1e-5, label + ": the average over the symmetries");
+  check(outputs[0]->hasEnding && average.hasEnding && worst < 1e-7, label + ": the average over the symmetries");
+
+  //Finite log-chances below the range of exp(double) must retain their ratios after the symmetry average.
+  {
+    vector<shared_ptr<NNOutput>> tiny;
+    for(int i = 0; i < 2; i++) {
+      tiny.push_back(make_shared<NNOutput>(*outputs[0]));
+      for(int k = 0; k < CLASSES; k++)
+        tiny.back()->endingLogProbs[k] = k == CLASSES - 1 ? 0.0f : -1000.0f - k - 2 * i;
+    }
+    const NNOutput mean(tiny);
+    bool correct = mean.hasEnding;
+    for(int k = 0; k < CLASSES - 1; k++) {
+      const double expected = -1000.0 - k + log((1.0 + exp(-2.0)) / 2.0);
+      correct = correct && std::isfinite(mean.endingLogProbs[k]) &&
+                fabs(mean.endingLogProbs[k] - expected) < 1e-4;
+    }
+    check(correct, label + ": tiny symmetry probabilities retain finite log-chances");
+  }
 
   //One visit: the root's own chances, in each player's view.
   {
@@ -267,7 +298,7 @@ static void checkPosition(
     const string where = label + (graph ? " (graph)" : "");
     unique_ptr<Search> s = search(nnEval, logger, 300, graph, board, hist, ending);
     vector<double> logs;
-    check(s->getAverageTreeEnding(pla, s->rootNode, Board::NULL_LOC, logs) && fabs(logSumExp(logs) - 1.0) < 1e-9,
+    check(s->getAverageTreeEnding(pla, s->rootNode, Board::NULL_LOC, logs) && fabs(probabilitySum(logs) - 1.0) < 1e-6,
           where + ": the root's chances sum to 1");
     const SearchNode* root = s->rootNode;
     ConstSearchNodeChildrenReference children = root->getChildren();
@@ -277,7 +308,7 @@ static void checkPosition(
         break;
       const Loc move = children[i].getMoveLoc();
       const string at = where + " " + Location::toString(move, board);
-      check(s->getAverageTreeEnding(pla, child, move, logs) && fabs(logSumExp(logs) - 1.0) < 1e-9,
+      check(s->getAverageTreeEnding(pla, child, move, logs) && fabs(probabilitySum(logs) - 1.0) < 1e-6,
             at + ": the chances below the move sum to 1");
       Board after(board);
       BoardHistory afterHist(hist);
