@@ -31,6 +31,11 @@ and the augmentation, for each allowed symmetry (KataGo's numbers: bit 0 flips y
   apply_symmetry_policy(policy, symmetry, binary_inputs, global_inputs)       a policy of the mover's moves (the
                         q-value targets).
 
+The trainer runs the augmentation, and the functions below that a batch or a loss calls, on its GPU at each batch. A
+shape or a Python value that depends on a tensor's values (nonzero, an index by a mask, .item(), bool()) makes its main
+thread wait for the GPU there, and so does a table copied from the CPU at each batch. So they have fixed shapes, and
+keep their tables on the device (abscls-0mqp). tests/test_step_waits.py checks each game that its GAMES lists.
+
 The value targets are planes of points, so every game maps them with apply_symmetry_points.
 
 A module may also give these optional members (mask_targets and loss_coefficients below give the defaults):

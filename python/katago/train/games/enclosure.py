@@ -16,6 +16,8 @@ in that order. The images agree with the C++ game's sym_position and SymActionMa
 and getSymMoveLoc, checked by enclosure_symmetry_check.py against testsymmetry -dump).
 """
 
+import functools
+
 import numpy as np
 import torch
 
@@ -110,24 +112,31 @@ def tables(symmetry, device):
 
 
 # Offsets toward a lexicographically lower point: only an edge's upper end is stored in them.
-DOWNWARD = torch.tensor([(dx, dy) < (0, 0) for dx, dy in OFFSETS])
+DOWNWARD = [k for k, (dx, dy) in enumerate(OFFSETS) if (dx, dy) < (0, 0)]
 
 
-def _permute_edges(values, symmetry, both_ends=None):
+# The indices that the edge planes' augmentation reads, on the device once for each symmetry. An index by a mask, by a
+# list or by a tensor of the CPU makes the trainer's main thread wait for the GPU at each batch (abscls-0mqp).
+@functools.lru_cache(maxsize=None)
+def _edge_indices(symmetry, device):
+    """((from, to) of the forward moves, (from, to) of the canonical edges, the downward offsets): the actions with a
+    place in tables' forward and edge, and that place."""
+    forward, _, edge, _ = _tables(symmetry)
+    moves = []
+    for table in (forward, edge):
+        start = np.flatnonzero(table >= 0)
+        moves.append((torch.from_numpy(start).to(device), torch.from_numpy(table[start]).to(device)))
+    return (*moves, torch.tensor(DOWNWARD, device=device))
+
+
+def _permute_edges(values, symmetry, both_ends):
     """values (N, G, NUM_ACTIONS) indexed by (point, offset): the images' entries. One-end rows (an edge at its
     lower end) move by canonical edge; rows with both_ends (N,) set move entry by entry (forward)."""
-    forward, _, edge, _ = tables(symmetry, values.device)
-    flat = values.reshape(-1, NUM_ACTIONS)
-    out = torch.zeros_like(flat)
-    valid = edge >= 0
-    out[:, edge[valid]] = flat[:, valid]
-    if both_ends is not None and bool(both_ends.any()):
-        rows = both_ends.repeat_interleave(values.shape[1])  # (N * G,)
-        moved = torch.zeros_like(flat[rows])
-        valid = forward >= 0
-        moved[:, forward[valid]] = flat[rows][:, valid]
-        out[rows] = moved
-    return out.view(values.shape)
+    forward, edge, _ = _edge_indices(symmetry, values.device)
+    one_end, moved = torch.zeros_like(values), torch.zeros_like(values)
+    one_end[:, :, edge[1]] = values[:, :, edge[0]]
+    moved[:, :, forward[1]] = values[:, :, forward[0]]
+    return torch.where(both_ends[:, None, None], moved, one_end)
 
 
 def apply_symmetry_inputs(binary_inputs, symmetry):
@@ -139,7 +148,8 @@ def apply_symmetry_inputs(binary_inputs, symmetry):
     edges = binary_inputs[:, EDGE_PLANES_START:FEATURE_PLANES_START]  # N, groups * offsets, y, x
     # N, group, offset, y, x -> N, group, (y, x, offset): the action index layout.
     edges = edges.reshape(n, NUM_EDGE_GROUPS, NUM_OFFSETS, SIZE * SIZE)
-    both_ends = (edges[:, :, DOWNWARD.to(edges.device)] != 0).flatten(1).any(dim=1)  # (N,)
+    downward = _edge_indices(symmetry, edges.device)[2]
+    both_ends = (edges[:, :, downward] != 0).flatten(1).any(dim=1)  # (N,)
     edges = edges.permute(0, 1, 3, 2).reshape(n, NUM_EDGE_GROUPS, NUM_ACTIONS)
     edges = _permute_edges(edges, symmetry, both_ends)
     edges = edges.reshape(n, NUM_EDGE_GROUPS, SIZE * SIZE, NUM_OFFSETS).permute(0, 1, 3, 2).reshape(n, NUM_EDGE_GROUPS * NUM_OFFSETS, SIZE, SIZE)
@@ -165,9 +175,7 @@ def apply_symmetry_policy(policy, symmetry, binary_inputs, global_inputs, points
     forward, canonical, _, dest = tables(symmetry, policy.device)
     if points is None:
         points = player_points(binary_inputs, global_inputs[:, 0].round().long())  # the mover: 0 blue, 1 red
-    valid = forward >= 0
-    dest_is_point = torch.zeros(n, NUM_ACTIONS, dtype=torch.bool, device=policy.device)
-    dest_is_point[:, valid] = points[:, dest[valid]]
+    dest_is_point = points[:, dest.clamp(min=0)] & (forward >= 0)
     target = torch.where(dest_is_point, canonical, forward)  # N, actions; -1 where off the board
     moves = policy[:, :, :NUM_ACTIONS]
     index = torch.where(target >= 0, target, torch.full_like(target, NUM_ACTIONS))  # dump slot for off-board

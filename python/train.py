@@ -1764,7 +1764,8 @@ def _main_impl(rank: int, world_size: int, args, multi_gpu_device_ids, readpipes
             next_name = trainingdatagenerator.peek_in_pass() if data_prefetch_next_subepoch else None
             next_file_ahead = data_processing_pytorch.FileAhead(next_name) if next_name is not None else None
             lookahead_counter = 0
-            for batch in data_processing_pytorch.read_npz_training_data(
+            # KataGame fork (abscls-0mqp): the next batch is prepared while the GPU runs a step (OneBatchAhead).
+            batches = data_processing_pytorch.OneBatchAhead(data_processing_pytorch.read_npz_training_data(
                 train_files_to_use,
                 batch_size,
                 world_size,
@@ -1777,7 +1778,8 @@ def _main_impl(rank: int, world_size: int, args, multi_gpu_device_ids, readpipes
                 prefetch_depth=data_prefetch_depth,
                 first_file=first_file_ahead,  # KataGame fork (abscls-xrpd)
                 next_file=next_file_ahead,
-            ):
+            ))
+            for batch in batches:
                 optimizer.zero_grad(set_to_none=True)
                 extra_outputs = None
                 # if raw_model.get_has_metadata_encoder():
@@ -1888,6 +1890,19 @@ def _main_impl(rank: int, world_size: int, args, multi_gpu_device_ids, readpipes
                 # Store parameters to later calculate empirical step vector length
                 step_norm_tracker.capture(ddp_model, is_print_batch=is_print_batch)
 
+                # KataGame fork (abscls-0mqp): the step's one wait for the GPU. KataGo reads the metrics after the
+                # optimizer's step: a second wait, after the gradient scaler's check in scaler.step. They are all known
+                # before it, so the read comes first, and the check then finds its value ready. The next batch is
+                # prepared before the wait. This batch goes first, so the next one takes its memory on the GPU.
+                del model_outputs, postprocessed, loss, batch
+                batches.prepare()
+                # The grad-scale floor (abscls-8mbo) needs the scale after scaler.update(). Only with a floor, which
+                # implies fp16, and so a scaler.
+                if gnorm_watcher.grad_scale_floor is not None:
+                    metrics["grad_scale"] = trainloop_helpers.next_grad_scale(scaler)
+                metrics = trainloop_helpers.detensorify_metrics(metrics)
+                grad_scale = metrics.pop("grad_scale", None)
+
                 if scaler is not None:
                     scaler.step(optimizer)
                     scaler.update()
@@ -1897,18 +1912,11 @@ def _main_impl(rank: int, world_size: int, args, multi_gpu_device_ids, readpipes
                 # Empirical step vector length (overall and per parameter group)
                 step_norm_tracker.record(ddp_model, metrics)
 
-                del model_outputs, postprocessed, loss
-
                 batch_count_this_epoch += 1
                 train_state["train_steps_since_last_reload"] += batch_size * world_size
                 train_state["global_step_samples"] += batch_size * world_size
 
-                metrics = trainloop_helpers.detensorify_metrics(metrics)
-                # KataGame fork (abscls-8mbo): the grad-scale floor. The scale only with a floor: get_scale reads it
-                # from the GPU. The metrics' read above has waited for this batch's work, the scaler's update with it.
-                # A floor implies fp16, and so a scaler.
-                gnorm_watcher.observe(metrics, gnorm_cap=gnorm_cap, grad_scale=(
-                    scaler.get_scale() if gnorm_watcher.grad_scale_floor is not None else None))
+                gnorm_watcher.observe(metrics, gnorm_cap=gnorm_cap, grad_scale=grad_scale)
                 # KataGame fork (abscls-8gxv): the checkpoints keep whether the floor holds yet.
                 if gnorm_watcher.grad_scale_floor is not None:
                     train_state["grad_scale_floor_armed"] = gnorm_watcher.grad_scale_floor_armed
@@ -2206,7 +2214,7 @@ def _main_impl(rank: int, world_size: int, args, multi_gpu_device_ids, readpipes
 
         # KataGame fork (2026-10-31): before the save, where the turn guard ends the trainer's turn. The last batch, its
         # outputs and the gradients go first, so that the trainer waits with its weights and optimizer state only.
-        batch = model_outputs = postprocessed = None
+        batch = batches = model_outputs = postprocessed = None
         optimizer.zero_grad(set_to_none=True)
         # KataGame fork (abscls-zqkf): -keep-gpu-cache keeps the cache. A run with one trainer and self-play needs no
         # memory back, and the next epoch's first file then allocates nothing again through WSL's GPU path.

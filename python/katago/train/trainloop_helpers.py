@@ -562,6 +562,22 @@ def detensorify_metrics(metrics):
     return ret
 
 
+def next_grad_scale(scaler):
+    """KataGame fork (abscls-0mqp): the scale that scaler.update() will set after this batch, as a tensor on the device,
+    once scaler.unscale_ has checked the gradients. It runs update()'s own operation on copies. So the trainer reads
+    the scale together with the batch's metrics: scaler.get_scale() after the update would wait for the optimizer's
+    step on the GPU. A scaler that is off (CUDA's without a GPU) gives its constant scale."""
+    if not scaler.is_enabled():
+        return scaler.get_scale()
+    scale, growth_tracker = scaler._scale.clone(), scaler._growth_tracker.clone()
+    found_infs = [found_inf.to(scale.device, non_blocking=True)
+                  for state in scaler._per_optimizer_states.values()
+                  for found_inf in state["found_inf_per_device"].values()]
+    torch._amp_update_scale_(scale, growth_tracker, torch.stack(found_infs).sum(dim=0), scaler.get_growth_factor(),
+                             scaler.get_backoff_factor(), scaler.get_growth_interval())
+    return scale
+
+
 def get_local_validation_model(training_model, raw_model, world_size: int):
     """Return a local forward module that cannot initiate DDP collectives.
 

@@ -161,49 +161,42 @@ def _pixel(x, y, symmetry):
 def _shifts(inputs, symmetry, hand, picked=None):
     """Each row's shift of each blueprint, (q, r) tensors (N, HAND): the lowest cell of the image of the blueprint's
     cells on the hand planes ``hand`` (with the picked cell's planes ``picked``), (0, 0) for an empty blueprint."""
-    n = inputs.shape[0]
-    planes = [inputs[:, 1 + hand:1 + hand + HAND]]
+    cells = inputs[:, 1 + hand:1 + hand + HAND] > 0.5
     if picked is not None:
-        planes.append(inputs[:, 1 + picked:1 + picked + HAND])
-    keys = torch.full((n * HAND,), 10**9, dtype=torch.long, device=inputs.device)
-    for block in planes:
-        row, k, y, x = (block > 0.5).nonzero(as_tuple=True)
-        q, r = _linear(x - HAND_X, y - HAND_Y, symmetry)
-        keys.scatter_reduce_(0, row * HAND + k, (r + 100) * _KEY + q + 100, reduce="amin")
+        cells = cells | (inputs[:, 1 + picked:1 + picked + HAND] > 0.5)
+    points = torch.arange(MAX_BOARD_LEN, device=inputs.device)
+    q, r = _linear(points[None, :] - HAND_X, points[:, None] - HAND_Y, symmetry)
+    keys = torch.where(cells, (r + 100) * _KEY + q + 100, 10**9).amin(dim=(2, 3))
     empty = keys == 10**9
-    mq = torch.where(empty, 0, keys % _KEY - 100).view(n, HAND)
-    mr = torch.where(empty, 0, keys // _KEY - 100).view(n, HAND)
-    return mq, mr
+    return torch.where(empty, 0, keys % _KEY - 100), torch.where(empty, 0, keys // _KEY - 100)
 
 
-def _hand_image(x, y, symmetry, mq, mr):
-    """The image of hand points (x, y), each of a blueprint whose shift is (mq, mr): the linear part, then the shift."""
-    q, r = _linear(x - HAND_X, y - HAND_Y, symmetry)
-    return q - mq + HAND_X, r - mr + HAND_Y
+# A point's image is its pixel's (_pixel), then a move of its row and its blueprint: an anchor's move is its blueprint's
+# shift. So the planes turn whole, and then each plane moves by its own whole number of points. No shape depends on the
+# rows' values (nonzero, an index by a mask), which would make the trainer's main thread wait for the GPU (abscls-0mqp).
+def _hand_moves(symmetry, shifts):
+    """The moves (x, y) of the hand's points, (N, HAND) each, after their pixels' symmetry, for the blueprints' shifts
+    (_shifts): a hand point's image is the linear part on its offset from the hand's cell (0, 0), then the shift."""
+    x, y = _pixel(HAND_X, HAND_Y, symmetry)  # where the pixels' symmetry puts the hand's cell (0, 0)
+    return HAND_X - x - shifts[0], HAND_Y - y - shifts[1]
 
 
-def _anchor_image(x, y, symmetry, mq, mr):
-    """The image of placement anchors (x, y), each of a blueprint whose shift is (mq, mr): the pixel, then the shift."""
-    x, y = _pixel(x, y, symmetry)
-    return x + mq, y + mr
+def _move_planes(planes, moves):
+    """The planes (N, C, y, x), each moved by its own (x, y) of ``moves``, (N, C) tensors: a point that leaves the
+    board goes, and the points that nothing reaches are 0."""
+    for dim, move in ((3, moves[0]), (2, moves[1])):
+        source = torch.arange(MAX_BOARD_LEN, device=planes.device) - move.unsqueeze(2)  # (N, C, the board's side)
+        inside = (source >= 0) & (source < MAX_BOARD_LEN)
+        source, inside = source.unsqueeze(5 - dim), inside.unsqueeze(5 - dim)  # one size on the other axis
+        planes = planes.gather(dim, source.clamp(0, MAX_BOARD_LEN - 1).expand(planes.shape)) * inside
+    return planes
 
 
-def _inside(x, y):
-    """Whether the points (x, y) are on the board."""
-    return (x >= 0) & (x < MAX_BOARD_LEN) & (y >= 0) & (y < MAX_BOARD_LEN)
-
-
-def _remap_planes(out, inputs, first, count, image, symmetry, shifts):
-    """Writes the image of the planes ``first`` to ``first + count - 1`` of ``inputs`` into ``out``, where they were
-    pixels: ``image`` (_hand_image or _anchor_image) moves each point by the ``shifts`` of its row and of its plane's
-    blueprint (the plane's offset modulo HAND)."""
-    block = inputs[:, 1 + first:1 + first + count]
-    out[:, 1 + first:1 + first + count] = 0
-    row, j, y, x = (block > 0.5).nonzero(as_tuple=True)
-    k = j % HAND
-    nx, ny = image(x, y, symmetry, shifts[0][row, k], shifts[1][row, k])
-    inside = _inside(nx, ny)
-    out[row[inside], 1 + first + j[inside], ny[inside], nx[inside]] = block[row, j, y, x][inside]
+def _remap_planes(out, first, count, moves):
+    """Moves the planes ``first`` to ``first + count - 1`` of ``out``, which holds their pixels' images, by the
+    ``moves`` (x, y) of each plane's row and blueprint (the plane's offset modulo HAND)."""
+    planes = slice(1 + first, 1 + first + count)
+    out[:, planes] = _move_planes(out[:, planes], [move.repeat(1, count // HAND) for move in moves])
 
 
 def apply_symmetry_inputs(binary_inputs, symmetry):
@@ -215,13 +208,13 @@ def apply_symmetry_inputs(binary_inputs, symmetry):
     out = apply_symmetry_points(binary_inputs, symmetry).clone()
     mine = _shifts(binary_inputs, symmetry, MY_HAND, PICKED)
     theirs = _shifts(binary_inputs, symmetry, THEIR_HAND)
-    _remap_planes(out, binary_inputs, MY_HAND, 3 * HAND, _hand_image, symmetry, mine)
-    _remap_planes(out, binary_inputs, THEIR_HAND, 3 * HAND, _hand_image, symmetry, theirs)
-    _remap_planes(out, binary_inputs, PICKED, HAND, _hand_image, symmetry, mine)
-    _remap_planes(out, binary_inputs, MY_PLACES, PLACE_PLANES, _anchor_image, symmetry, mine)
-    _remap_planes(out, binary_inputs, THEIR_PLACES, PLACE_PLANES, _anchor_image, symmetry, theirs)
+    _remap_planes(out, MY_HAND, 3 * HAND, _hand_moves(symmetry, mine))
+    _remap_planes(out, THEIR_HAND, 3 * HAND, _hand_moves(symmetry, theirs))
+    _remap_planes(out, PICKED, HAND, _hand_moves(symmetry, mine))
+    _remap_planes(out, MY_PLACES, PLACE_PLANES, mine)
+    _remap_planes(out, THEIR_PLACES, PLACE_PLANES, theirs)
     if binary_inputs.shape[1] > 1 + NUM_SPATIAL_INPUTS:
-        _remap_planes(out, binary_inputs, LEGAL_HAND, HAND, _hand_image, symmetry, mine)
+        _remap_planes(out, LEGAL_HAND, HAND, _hand_moves(symmetry, mine))
     return out
 
 
@@ -243,23 +236,13 @@ def apply_symmetry_extended_global_inputs(extended, symmetry):
 def _map_policy(policy, symmetry, mine, theirs, same):
     """Policy-shaped tensors (N, C, MAX_BOARD_LEN^2 * POLICY_CHANNELS + 1) at the symmetry: channel c of row n moves
     with the mover's shifts ``mine`` where same[n, c], else with the opponent's ``theirs``. Pass stays last."""
-    n, c, size = policy.shape
-    points = policy[:, :, :-1].reshape(n, c, MAX_BOARD_LEN, MAX_BOARD_LEN, POLICY_CHANNELS)
-    out = torch.zeros_like(points)
-    row, chan, y, x, action = points.nonzero(as_tuple=True)
-    values = points[row, chan, y, x, action]
-    k = action % HAND
-    use_mine = same[row, chan]
-    mq = torch.where(use_mine, mine[0][row, k], theirs[0][row, k])
-    mr = torch.where(use_mine, mine[1][row, k], theirs[1][row, k])
-    ax, ay = _anchor_image(x, y, symmetry, mq, mr)
-    hx, hy = _hand_image(x, y, symmetry, mq, mr)
-    place = action < HAND
-    nx = torch.where(place, ax, hx)
-    ny = torch.where(place, ay, hy)
-    inside = _inside(nx, ny)
-    out.index_put_((row[inside], chan[inside], ny[inside], nx[inside], action[inside]), values[inside],
-                   accumulate=True)
+    n, c, _ = policy.shape
+    # The planes (N * C, POLICY_CHANNELS, y, x): the placements' channels 0-2, then the hand's 3-5, of blueprints 1-3.
+    planes = policy[:, :, :-1].reshape(n * c, MAX_BOARD_LEN, MAX_BOARD_LEN, POLICY_CHANNELS).permute(0, 3, 1, 2)
+    shifts = [torch.where(same.unsqueeze(2), m.unsqueeze(1), t.unsqueeze(1)).view(n * c, HAND)
+              for m, t in zip(mine, theirs)]
+    moves = [torch.cat(move, dim=1) for move in zip(shifts, _hand_moves(symmetry, shifts))]
+    out = _move_planes(apply_symmetry_points(planes, symmetry), moves).permute(0, 2, 3, 1)
     return torch.cat((out.reshape(n, c, -1), policy[:, :, -1:]), dim=2)
 
 

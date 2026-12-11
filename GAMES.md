@@ -1349,7 +1349,9 @@ code and the work that remains for a third game.
    the game, and the game lists it in `cpp/game/<game>/ownfiles.txt` ("The game layer").
 5. **The trainer's module.** Add `python/katago/train/games/<game>.py` with the members of `games/__init__.py` ("The
    trainer's module"), the values of the game's encoding part. `train.py -game <game>` then makes a model of the game,
-   and its exported files name the game. Check the network against PyTorch: a random test network
+   and its exported files name the game. Add the game to `GAMES` in `python/tests/test_step_waits.py`, which checks
+   that its augmentation and its losses never make the trainer wait for the GPU. Check the network against PyTorch: a
+   random test network
    (`python/enclosure_nn_check.py make CHECKPOINT -game <game>`, with `-heads regret,intrinsic` for a network with
    these heads, then its export), `testnnoutputs` on positions of the game in `cpp/tests/data/` (as actions, or as
    states on any board), then `enclosure_nn_check.py compare CHECKPOINT DUMP`. The engine repository's

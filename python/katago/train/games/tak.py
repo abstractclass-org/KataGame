@@ -83,20 +83,23 @@ def _sources(symmetry):
 
 
 @functools.lru_cache(maxsize=None)
-def _input_order(symmetry, channels):
-    """The plane to read at each plane's place, after the squares have moved: the edge planes turn."""
+def _input_order(symmetry, channels, device):
+    """The plane to read at each plane's place, after the squares have moved: the edge planes turn. A tensor of the
+    device, made once: an index by a list would copy it there at each batch, and the trainer's main thread would wait
+    for the GPU (abscls-0mqp)."""
     order = list(range(channels))
     for side in range(2):
         first = 1 + EDGE_PLANE + DIRECTIONS * side
         order[first:first + DIRECTIONS] = [first + d for d in _sources(symmetry)]
-    return order
+    return torch.tensor(order, device=device)
 
 
 def apply_symmetry_inputs(binary_inputs, symmetry):
     """The input planes (N, C, y, x)."""
     if symmetry == 0:
         return binary_inputs
-    return apply_symmetry_points(binary_inputs, symmetry)[:, _input_order(symmetry, binary_inputs.shape[1])]
+    order = _input_order(symmetry, binary_inputs.shape[1], binary_inputs.device)
+    return apply_symmetry_points(binary_inputs, symmetry)[:, order]
 
 
 @functools.lru_cache(maxsize=None)

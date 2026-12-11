@@ -402,6 +402,32 @@ class FileAhead:
         return load
 
 
+# KataGame fork (abscls-0mqp): a reader's batches, with one taken ahead. The trainer calls prepare() once it has launched
+# a step's backward pass, and then waits for the GPU (trainloop_helpers.detensorify_metrics). So the main thread reads the
+# next batch and launches its work while the GPU runs the step, and the next step starts with its batch on the GPU. No
+# thread and no second CUDA stream: the batches, the reader's draws and those of torch's generators keep their order. It
+# holds one batch ahead at most, and no batch that it has given.
+class OneBatchAhead:
+    def __init__(self, batches):
+        self._batches = iter(batches)
+        self._ahead = None
+
+    def prepare(self):
+        """Takes the next batch from the reader now, if none is ahead. At the reader's end it does nothing."""
+        if self._ahead is None:
+            self._ahead = next(self._batches, None)
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        self.prepare()
+        if self._ahead is None:
+            raise StopIteration
+        batch, self._ahead = self._ahead, None
+        return batch
+
+
 # KataGame fork (2026-11-02, abscls-xtoh): the reader's work on each batch, on its device: the game's masks, the history
 # dropout and the symmetry symm (one of the game's, or None), then the batch's dict. metadataInputNC and
 # qValueTargetsNCMove are None when the model does not read them. tests/reference_npz_reader.py, the reader before it

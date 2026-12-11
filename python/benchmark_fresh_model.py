@@ -504,6 +504,7 @@ def trainloop_worker(rank, world_size, args):
         trainloop_helpers.clip_gradients_and_record(ddp_model, gnorm_cap, metrics, batch_size)
 
         step_norm_tracker.capture(ddp_model, is_print_batch=is_print_batch)
+        metrics = trainloop_helpers.detensorify_metrics(metrics)  # before the optimizer's step, as train.py reads them
         if scaler is not None:
             scaler.step(optimizer)
             scaler.update()
@@ -511,7 +512,6 @@ def trainloop_worker(rank, world_size, args):
             optimizer.step()
         step_norm_tracker.record(ddp_model, metrics)
 
-        metrics = trainloop_helpers.detensorify_metrics(metrics)
         gnorm_watcher.observe(metrics, gnorm_cap=gnorm_cap)
         accumulate_metrics(running_sums, running_weights, metrics, batch_size, decay=0.999, new_weight=1.0)
         return metrics

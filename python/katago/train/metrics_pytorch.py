@@ -21,9 +21,6 @@ def huber_loss(x, y, delta):
         0.5 * abs_diff * abs_diff,
     )
 
-def constant_like(data, other_tensor):
-    return torch.tensor(data, dtype=other_tensor.dtype, device=other_tensor.device, requires_grad=False)
-
 # KataGame fork (abscls-shfz.9): the logit of a policy slot outside the game's static mask (katago/train/games:
 # policy_mask), the model's own for the slots off the board: its probability is 0 in a float32 softmax.
 MASKED_POLICY_LOGIT = -5000.0
@@ -260,6 +257,12 @@ class Metrics:
         return global_weight * weight * loss
 
 
+    def futurepos_factors(self, like):
+        """The factors [1, 0.25] of the future positions' two horizons, (1, 2, 1, 1). Made on the device: a constant of
+        Python's would be copied there at each batch, and the main thread would wait for the GPU."""
+        steps = torch.arange(self.num_futurepos_values, device=like.device, dtype=like.dtype)
+        return (1.0 - 0.75 * steps).view(1, 2, 1, 1)
+
     def loss_futurepos_samplewise(self, pred_pretanh, target, weight, mask, mask_sum_hw, global_weight):
         # The futurepos targets extrapolate a fixed number of steps into the future independent
         # of board size. So unlike the ownership above, generally a fixed number of spots are going to be
@@ -276,7 +279,7 @@ class Metrics:
         assert mask.shape == (n, self.pos_len, self.pos_len)
         assert mask_sum_hw.shape == (n,)
         loss = torch.square(torch.tanh(pred_pretanh) - target) * mask.unsqueeze(1)
-        loss = loss * constant_like([1.0,0.25], loss).view(1,2,1,1)
+        loss = loss * self.futurepos_factors(loss)
         loss = torch.sum(loss, dim=(1, 2, 3)) / torch.sqrt(self.spatial_area(mask_sum_hw))
         # KataGame fork: the game's coefficient (games.LOSS_COEFFICIENTS: futurepos), KataGo's 0.25 by default.
         return self.loss_coefficients["futurepos"] * global_weight * weight * loss
@@ -305,21 +308,33 @@ class Metrics:
         # mean over groups. Groups of 32 (owner: the code fixes 32 groups, which at batch 256 holds 8 each). Rows
         # without a regret target take no part. Returned as that mean times the rows taking part, so that, like the
         # other losses (sums over rows, divided by the weight later), it weighs as the authors' mean does.
-        rows = torch.nonzero((weight > 0) & (global_weight > 0), as_tuple=False).view(-1)
-        n = int(rows.shape[0])
-        if n < 2:
-            return pred_ranking.sum() * 0.0
-        num_groups = max(1, n // group_size)
+        # KataGame fork (abscls-0mqp): every shape is fixed, and the count of the rows taking part is a tensor. A shape
+        # or a branch that reads it (nonzero, int(n)) makes the main thread wait for the forward pass on the GPU, and
+        # splits the compiled loss. Fewer than 2 rows give 0, with gradients of 0.
+        batch = weight.shape[0]
+        taking_part = (weight > 0) & (global_weight > 0)
+        n = taking_part.sum()
+        num_groups = torch.clamp(n // group_size, min=1)
+        # The rows by regret, from the highest, those that take no part last. A stable sort keeps the order that rows
+        # of one regret have in the batch.
+        order = torch.argsort(target_regret.masked_fill(~taking_part, -math.inf), descending=True, stable=True)
+        # Group g deals itself the places g, g + num_groups, ... of that order: a row of the table for each group that
+        # the batch can have, and a column for each place that a group can have, of n // num_groups rounded up.
+        group = torch.arange(max(1, batch // group_size), device=n.device).unsqueeze(1)
+        place = group + num_groups * torch.arange(min(batch, 2 * group_size - 1), device=n.device)
+        has_rows = (group < num_groups) & (n >= 2)
+        member = (place < n) & has_rows
+        rows = order[place.clamp(max=batch - 1)]
         regret = target_regret[rows]
-        ranking = pred_ranking[rows]
-        order = torch.argsort(regret, descending=True)
-        total = pred_ranking.new_zeros(())
-        for i in range(num_groups):
-            idx = order[i::num_groups]
-            r = regret[idx]
-            log_p = torch.log_softmax(ranking[idx], dim=0)
-            r_norm = (r - r.min()) / (r.max() - r.min() + 1e-8)
-            total = total - torch.logsumexp(log_p + r_norm.pow(2) * r, dim=0)
+        low = regret.masked_fill(~member, math.inf).amin(dim=1, keepdim=True)
+        high = regret.masked_fill(~member, -math.inf).amax(dim=1, keepdim=True)
+        r_norm = (regret - low) / (high - low + 1e-8)
+        # A place without a row has the probability 0. A group without rows has finite values that the sum leaves out:
+        # a softmax of no row would be NaN, in the gradients too.
+        ranking = pred_ranking[rows].masked_fill(~member & has_rows, -math.inf)
+        gain = (r_norm.pow(2) * regret).masked_fill(~member, 0.0)
+        losses = -torch.logsumexp(torch.log_softmax(ranking, dim=1) + gain, dim=1)
+        total = losses.masked_fill(~has_rows.squeeze(1), 0.0).sum()
         return total / num_groups * n
 
     def loss_income_samplewise(self, pred_logits, target, weight, mask, mask_sum_hw, global_weight, income_mask=None):
@@ -500,7 +515,9 @@ class Metrics:
         return torch.sum(global_weight * weight * -torch.sum(target_probs * torch.log(target_probs + 1e-30), dim=-1))
 
     def square_value(self, value_logits, global_weight):
-        return torch.sum(global_weight * torch.square(torch.sum(torch.softmax(value_logits,dim=1) * constant_like([1,-1,0],global_weight), dim=1)))
+        # KataGame fork (abscls-0mqp): KataGo multiplies by the constant [1,-1,0], which it copies to the device.
+        probs = torch.softmax(value_logits,dim=1)
+        return torch.sum(global_weight * torch.square(probs[:,0] - probs[:,1]))
 
     @staticmethod
     def get_model_norms(raw_model):
@@ -756,11 +773,9 @@ class Metrics:
                 player_logits = player_logits.masked_fill(~static.to(torch.bool), MASKED_POLICY_LOGIT)
             td_target = torch.stack((targets[:, 4:7], targets[:, 8:11], targets[:, 12:15]), dim=1)
             td_losses = self.loss_td_value_samplewise(td_value_logits, td_target, 1.0 - targets[:, 24], global_weight)
-            # The same C2-3 loss as loss_futurepos_samplewise, with device-created factors to avoid a constant upload.
-            future_factors = (1.0 - 0.75 * torch.arange(
-                2, device=futurepos_pretanh.device, dtype=futurepos_pretanh.dtype)).view(1, 2, 1, 1)
+            # The same C2-3 loss as loss_futurepos_samplewise.
             future_error = torch.square(torch.tanh(futurepos_pretanh[:, :2]) - value_targets[:, 2:4])
-            future_loss = (future_error * mask.unsqueeze(1) * future_factors).sum(dim=(1, 2, 3))
+            future_loss = (future_error * mask.unsqueeze(1) * self.futurepos_factors(future_error)).sum(dim=(1, 2, 3))
             future_loss = (self.loss_coefficients["futurepos"] * global_weight * targets[:, 33]
                            * (future_loss / torch.sqrt(self.spatial_area(on_board))))
 
