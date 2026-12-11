@@ -1908,6 +1908,11 @@ bool NeuralNet::setIsWarmup(const ComputeHandle* gpuHandle, bool isWarmup) {
   return false;
 }
 
+NeuralNet::WarmupConfig NeuralNet::getWarmupConfig(const ComputeHandle* gpuHandle) {
+  (void)gpuHandle;
+  return WarmupConfig();
+}
+
 void NeuralNet::printDevices() {
   int numDevices = 0;
   CUDA_ERR("printDevices", cudaGetDeviceCount(&numDevices));

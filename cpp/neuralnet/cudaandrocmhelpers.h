@@ -148,11 +148,12 @@ void customCudaFlashAttention(
 //customCudaFlashAttention except that Q and K/V take explicit per-token row strides (in
 //halfs), allowing them to be interior slices of a combined projection output. Returns false
 //without launching anything if the build, shape, strides, or alignment do not support it -
-//the caller must check the device architecture and fall back.
+//the caller must check the device architecture and fall back. fp16Accum selects FP16 instead of
+//FP32 accumulation inside the QK^T and PV matrix multiplies.
 bool customCudaFlashAttentionMma(
   const half* Q, const half* K, const half* V, const half* mask, half* output,
   int batchSize, int seqLen, int numHeads, int numKVHeads, int qHeadDim, int vHeadDim,
-  int qStride, int kvStride, cudaStream_t stream
+  int qStride, int kvStride, bool fp16Accum, cudaStream_t stream
 );
 //Whether the mma kernels support this attention shape at all (head dims, GQA divisibility).
 //Static shape check only - the device probe below is a separate condition.
@@ -164,6 +165,11 @@ bool customCudaFlashAttentionMmaSupported();
 //SwiGLU: out[i] = SiLU(a[i]) * b[i]
 void customCudaSwiGLU(const float* a, const float* b, float* out, int size, cudaStream_t stream);
 void customCudaSwiGLU(const half* a, const half* b, half* out, int size, cudaStream_t stream);
+//Row-strided SwiGLU: out[r][c] = SiLU(a[r][c]) * b[r][c] for r < rows, c < cols, every operand at
+//row stride rowStride (elements); out may alias a. cols and rowStride must be multiples of 8 and
+//the pointers 16-byte aligned. Used by the ROCm backend's interleaved FFN layout; the body is only
+//compiled on ROCm, but the declaration is harmless on CUDA.
+void customCudaSwiGLURows(const half* a, const half* b, half* out, int rows, int cols, int rowStride, cudaStream_t stream);
 
 //Convert mask [batchSize, seqLen] (0/1) into a fully-materialized additive attention bias of shape
 //[batchSize, seqLen, seqLen]: bias[b,q,k] = (mask[b,k] != 0 ? 0 : -3e4). Used to feed KataGo's

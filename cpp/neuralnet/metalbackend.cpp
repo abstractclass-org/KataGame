@@ -471,7 +471,8 @@ void NeuralNet::globalInitialize() {
 }
 
 void NeuralNet::globalCleanup() {
-  // No cleanup needed - temp files are deleted immediately after loading
+  // No cleanup needed. The converted .mlpackage is deleted right after loading. The compiled
+  // .mlmodelc is left in the temp directory, since MLModel may read it lazily.
 }
 
 LoadedModel* NeuralNet::loadModelFile(const string& file, const string& expectedSha256) {
@@ -496,9 +497,18 @@ metalContext(createMetalComputeContext(nnX, nnY, useFP16Mode != enabled_t::False
   this->useFP16Mode = useFP16Mode;
   this->nnXLen = nnX;
   this->nnYLen = nnY;
+  this->padBatch = true;
 }
 
 ComputeContext::~ComputeContext() {
+}
+
+// metalPadBatch: whether GPU (MPSGraph) batches run padded up to nnMaxBatchSize, see getBatchPolicy.
+static bool metalPadsBatch(ConfigParser& cfg) {
+  enabled_t padBatchMode = cfg.contains("metalPadBatch") ? cfg.getEnabled("metalPadBatch") : enabled_t::Auto;
+  if(padBatchMode == enabled_t::Auto)
+    return !cfg.contains("nnMaxBatchSize");
+  return padBatchMode == enabled_t::True;
 }
 
 ComputeContext* NeuralNet::createComputeContext(
@@ -527,10 +537,10 @@ ComputeContext* NeuralNet::createComputeContext(
   (void)logger;
   (void)homeDataDirOverride;
   (void)loadedModel;
-  (void)cfg;
 
   ComputeContext* context = new ComputeContext(nnXLen, nnYLen, useFP16Mode);
   context->aneOnly = aneOnly;
+  context->padBatch = metalPadsBatch(cfg);
   return context;
 }
 
@@ -633,13 +643,12 @@ static swift::Optional<KataGoSwift::CoreMLComputeHandle> createCoreMLOnlyHandleI
     // correct (and deterministic) FP32 CoreML inference, just much slower
     // than the GPU path - which is generally what users disabling FP16 for
     // reference/debug comparison want.
-    cerr << "Metal backend " << serverThreadIdx << ": Note: ANE thread with metalUseFP16=false: "
-         << "the ANE is FP16-only, so CoreML will run this thread on CPU (FP32). "
-         << "This is significantly slower than the GPU path; if you wanted ANE acceleration, "
-         << "remove metalUseFP16=false." << endl;
+    cerr << "Metal backend " << serverThreadIdx << ": Note: Neural Engine thread with metalUseFP16=false. "
+         << "The Neural Engine only runs FP16, so Core ML will run this thread on the CPU in FP32, "
+         << "which is much slower. To use the Neural Engine, remove metalUseFP16=false." << endl;
   }
 
-  cerr << "Metal backend " << serverThreadIdx << ": Mux ANE mode - using CoreML (CPU+ANE)" << endl;
+  cerr << "Metal backend " << serverThreadIdx << ": Using the Apple Neural Engine (Core ML)" << endl;
   return convertAndCreateCoreMLOnlyHandle(context, loadedModel, requireExactNNLen, maxBatchSize, serverThreadIdx);
 }
 
@@ -674,7 +683,7 @@ static swift::Optional<KataGoSwift::MPSGraphModelHandle> createMPSGraphHandleIfN
     return swift::Optional<KataGoSwift::MPSGraphModelHandle>::none();
   }
 
-  cerr << "Metal backend " << serverThreadIdx << ": GPU mode - using MPSGraph (GPU)" << endl;
+  cerr << "Metal backend " << serverThreadIdx << ": Using the GPU (MPSGraph)" << endl;
 
   SWModelDesc swModelDesc = MetalProcess::modelDescToSwift(&loadedModel->modelDesc);
   return createMPSGraphOnlyHandle(
@@ -697,6 +706,7 @@ mpsGraphOnlyHandle(createMPSGraphHandleIfNeeded(context, loadedModel, requireExa
 coremlOnlyHandle(createCoreMLOnlyHandleIfNeeded(context, loadedModel, requireExactNNLen, maxBatchSize, gpuIdx, serverThreadIdx)) {
   bool hasMPSGraph = static_cast<bool>(mpsGraphOnlyHandle);
   bool hasCoreML = static_cast<bool>(coremlOnlyHandle);
+  padBatch = hasMPSGraph && context->padBatch;
   if(hasMPSGraph == hasCoreML) {
     throw runtime_error("Metal backend: Logic error - expected exactly one compute handle, got " + string(hasMPSGraph && hasCoreML ? "both" : "neither") + " (gpuIdx=" + to_string(gpuIdx) + ")");
   }
@@ -711,14 +721,19 @@ coremlOnlyHandle(createCoreMLOnlyHandleIfNeeded(context, loadedModel, requireExa
   metaEncoderVersion = modelDesc->metaEncoderVersion;
   this->inputsUseNHWC = inputsUseNHWC;
   this->requireExactNNLen = requireExactNNLen;
-  // Report what this handle actually computes with. The MPSGraph (GPU) path builds its graph
-  // entirely in FP32 regardless of useFP16Mode; the CoreML (ANE) path converts at FP16 EXCEPT
-  // that the converter demotes narrow transformer trunks to full FP32 for accuracy - query the
-  // converter's predicate so that case reports FP32 too. If the MPSGraph path is ever switched
-  // to honor useFP16Mode, update this.
-  bool aneWouldDemoteToFP32 = katagocoreml::KataGoConverter::wouldBuildFullyFp32(
-    modelDesc->trunk.trunkNumChannels, trunkHasTransformerBlocks(modelDesc->trunk.blocks));
-  useFP16 = (gpuIdx == METAL_MUX_ANE) && (context->useFP16Mode != enabled_t::False) && !aneWouldDemoteToFP32;
+  // Report what this handle actually computes with. The MPSGraph (GPU) path runs its trunk in
+  // FP16 unless FP16 is disabled. The CoreML (ANE) path converts at FP16 EXCEPT that the
+  // converter demotes narrow transformer trunks to full FP32 for accuracy - query the
+  // converter's predicate so that case reports FP32 too.
+  bool fp16Enabled = context->useFP16Mode != enabled_t::False;
+  if(gpuIdx == METAL_MUX_ANE) {
+    bool aneWouldDemoteToFP32 = katagocoreml::KataGoConverter::wouldBuildFullyFp32(
+      modelDesc->trunk.trunkNumChannels, trunkHasTransformerBlocks(modelDesc->trunk.blocks));
+    useFP16 = fp16Enabled && !aneWouldDemoteToFP32;
+  }
+  else {
+    useFP16 = fp16Enabled;
+  }
 }
 
 ComputeHandle::~ComputeHandle() {
@@ -742,8 +757,8 @@ ComputeHandle* NeuralNet::createComputeHandle(
       "Metal backend: Invalid metalDeviceToUseThread value " + std::to_string(gpuIdx) +
       " for server thread " + std::to_string(serverThreadIdx) +
       ". The Metal backend only supports " + std::to_string(METAL_MUX_GPU) +
-      " (GPU via MPSGraph) or " + std::to_string(METAL_MUX_ANE) +
-      " (ANE via CoreML).");
+      " (the GPU) or " + std::to_string(METAL_MUX_ANE) +
+      " (the Apple Neural Engine).");
   }
   // Mechanically enforce the aneOnly invariant documented in createComputeContext:
   // an aneOnly context may have freed the model's in-memory weights, so building a
@@ -782,6 +797,11 @@ bool NeuralNet::setIsWarmup(const ComputeHandle* handle, bool isWarmup) {
   return false;
 }
 
+NeuralNet::WarmupConfig NeuralNet::getWarmupConfig(const ComputeHandle* handle) {
+  (void)handle;
+  return WarmupConfig();
+}
+
 //------------------------------------------------------------------------------
 // Device information
 //------------------------------------------------------------------------------
@@ -796,13 +816,22 @@ std::string NeuralNet::getRuntimeBackendDetail(ConfigParser& cfg) {
 }
 
 NeuralNet::BatchPolicy NeuralNet::getBatchPolicy(ConfigParser& cfg) {
-  (void)cfg;
-  return NeuralNet::BatchPolicy::Dynamic;
+  // MPSGraph compiles a new executable the first time it runs at each batch size, which takes
+  // seconds and stalls every search thread waiting on the GPU. So by default (metalPadBatch) the
+  // GPU path holds the batch size fixed and pads short batches, and the batch is sized the
+  // fixed-shape way (about half the concurrent evaluations) to keep the padding cheap. An
+  // nnMaxBatchSize set in the config is normally sized for dynamic batching (analysis_example.cfg
+  // asks for at least the total number of search threads), and padding every batch up to it would
+  // multiply the GPU work, so by default such a config keeps dynamic batches.
+  return metalPadsBatch(cfg) ? NeuralNet::BatchPolicy::FixedShape : NeuralNet::BatchPolicy::Dynamic;
 }
 
 int NeuralNet::getNumEffectiveDevices(ConfigParser& cfg, const std::vector<int>& gpuIdxByServerThread) {
   (void)cfg;
-  std::set<int> distinctDevices(gpuIdxByServerThread.begin(), gpuIdxByServerThread.end());
+  // -1 (no device configured) selects the GPU, the same as METAL_MUX_GPU, in createComputeHandle.
+  std::set<int> distinctDevices;
+  for(int gpuIdx : gpuIdxByServerThread)
+    distinctDevices.insert(gpuIdx == -1 ? METAL_MUX_GPU : gpuIdx);
   return std::max(1, (int)distinctDevices.size());
 }
 
@@ -1207,6 +1236,23 @@ void MetalProcess::getMetalOutput(
       batchSize);
   } else if(gpuHandle->mpsGraphOnlyHandle) {
     // GPU mode: Use MPSGraph (GPU)
+    // Run at a constant number of rows and throw the extra ones away, see getBatchPolicy. The
+    // padding rows copy row 0 rather than keeping whatever an earlier call left there (or zeros on
+    // the first call): an all-zero row has an empty mask, which the mask-weighted pooling divides by.
+    // The MPSGraph path reads its mask from the first spatial input channel, so the separate mask
+    // buffer, which only the CoreML path reads, needs no padding.
+    const int runBatchSize = gpuHandle->padBatch ? inputBuffers->maxBatchSize : batchSize;
+    for(int row = batchSize; row < runBatchSize; row++) {
+      copy(
+        inputBuffers->userInputBuffer, inputBuffers->userInputBuffer + inputBuffers->singleSpatialElts,
+        inputBuffers->userInputBuffer + inputBuffers->singleSpatialElts * row);
+      copy(
+        inputBuffers->userInputGlobalBuffer, inputBuffers->userInputGlobalBuffer + inputBuffers->singleInputGlobalElts,
+        inputBuffers->userInputGlobalBuffer + inputBuffers->singleInputGlobalElts * row);
+      copy(
+        inputBuffers->userInputMetaBuffer, inputBuffers->userInputMetaBuffer + inputBuffers->singleInputMetaElts,
+        inputBuffers->userInputMetaBuffer + inputBuffers->singleInputMetaElts * row);
+    }
     gpuHandle->mpsGraphOnlyHandle.get().apply(
       inputBuffers->userInputBuffer,
       inputBuffers->userInputGlobalBuffer,
@@ -1216,7 +1262,7 @@ void MetalProcess::getMetalOutput(
       inputBuffers->valueResults,
       inputBuffers->scoreValuesResults,
       inputBuffers->ownershipResults,
-      batchSize);
+      runBatchSize);
   } else {
     throw runtime_error("Metal backend: No valid compute handle available");
   }

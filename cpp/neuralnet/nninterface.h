@@ -9,6 +9,8 @@
 #include "../neuralnet/desc.h"
 #include "../neuralnet/nninputs.h"
 
+#include <limits>
+
 // Defined in nneval.h
 struct NNResultBuf;
 
@@ -137,8 +139,33 @@ namespace NeuralNet {
   // Set whether the handle is currently being used in a warmup mode, returning the previous value.
   // Currently only used during maybeWarmupComputeHandle to indicate for the CUDA backend that failures should
   // be a bit more lenient: during warmup a failed cudnn SDPA execution falls back to the custom kernel and
-  // disables SDPA going forward, whereas outside of warmup such a failure is fatal.
+  // disables SDPA going forward, whereas outside of warmup such a failure is fatal. The CUDA backend
+  // also never captures a CUDA graph during a warmup-mode query.
   bool setIsWarmup(const ComputeHandle* computeHandle, bool isWarmup);
+
+  // The startup warmup that a compute handle needs before it serves queries. The backend only
+  // reports what it needs. NNEvaluator runs the normal variant, or the timing variant when the
+  // caller wants accurate timing (see NNEvaluator::setWarmupForTiming), so the timing variant
+  // should also cover whatever the normal variant needs. Each variant runs, in order:
+  //  - A first pass with the handle in warmup mode (see setIsWarmup): one query at each batch size
+  //    from 1 to warmupModeMaxBatchSize. This always runs at least batch size 1, since GPU
+  //    libraries defer some one-time setup to the first run.
+  //  - A second pass with warmup mode off: one query at each batch size from 1 to
+  //    ordinaryMaxBatchSize, or nothing if that is 0.
+  // NNEvaluator clamps both limits to its max batch size, so ALL_BATCH_SIZES means every batch size
+  // up to that max. The cost of a pass grows with the square of its limit, since the time of a
+  // query grows roughly linearly with its batch size once batches are large.
+  // The default is a single query at batch size 1 in both variants.
+  struct WarmupConfig {
+    static constexpr int ALL_BATCH_SIZES = std::numeric_limits<int>::max();
+    struct Passes {
+      int warmupModeMaxBatchSize = 1;
+      int ordinaryMaxBatchSize = 0;
+    };
+    Passes normal;
+    Passes forTiming;
+  };
+  WarmupConfig getWarmupConfig(const ComputeHandle* computeHandle);
 
   //Input Buffers ---------------------------------------------------------------
 

@@ -51,7 +51,9 @@ static const vector<string> knownCommands = {
   //Get or change a few limited params dynamically
   "kata-get-models",
   "kata-get-param",
+  "kata-get-params",
   "kata-set-param",
+  "kata-set-params",
   "kata-list-params",
   "kgs-rules",
 
@@ -315,6 +317,7 @@ static bool shouldResign(
   int64_t movesPlayed,
   Player pla,
   const vector<double>& recentWinLossValues,
+  const vector<Player>& recentWinLossValuePlas,
   double lead,
   const double resignThreshold,
   const int resignConsecTurns,
@@ -362,8 +365,14 @@ static bool shouldResign(
   if((pla == P_WHITE && lead > -resignMinScoreDifference) || (pla == P_BLACK && lead < resignMinScoreDifference))
     return false;
 
-  for(int i = 0; i<resignConsecTurns; i++) {
-    double winLossValue = recentWinLossValues[recentWinLossValues.size()-1-i];
+  //The most recent resignConsecTurns searches that were done for pla must all agree that pla should resign.
+  //Searches for the opponent are skipped, since settings like playoutDoublingAdvantage can bias a search
+  //towards the side that it is for.
+  int numTurnsOfPla = 0;
+  for(size_t i = recentWinLossValues.size(); i > 0 && numTurnsOfPla < resignConsecTurns; i--) {
+    if(recentWinLossValuePlas[i-1] != pla)
+      continue;
+    double winLossValue = recentWinLossValues[i-1];
     Player resignPlayerThisTurn = C_EMPTY;
     if(winLossValue < resignThreshold)
       resignPlayerThisTurn = P_WHITE;
@@ -372,9 +381,10 @@ static bool shouldResign(
 
     if(resignPlayerThisTurn != pla)
       return false;
+    numTurnsOfPla++;
   }
 
-  return true;
+  return numTurnsOfPla >= resignConsecTurns;
 }
 
 struct GTPEngine {
@@ -417,7 +427,12 @@ struct GTPEngine {
   vector<string> moveViews;
   int64_t initialTurnNumber;
 
+  //Root winLoss values from white's perspective of the genmove-style searches done since the position was last set,
+  //and the player that each search was for. There is at most one entry per position.
   vector<double> recentWinLossValues;
+  vector<Player> recentWinLossValuePlas;
+  //Number of moves in the history at the time of the search for the last entry of recentWinLossValues.
+  size_t recentWinLossValuesLastTurnIdx;
   double lastSearchFactor;
   //KataGame fork (abscls-h8xj): the network's rows when the last genmove's search ended, for the log of the next one.
   uint64_t rowsAfterLastSearch = 0;
@@ -474,6 +489,8 @@ struct GTPEngine {
      moveViews(),
      initialTurnNumber(0),
      recentWinLossValues(),
+     recentWinLossValuePlas(),
+     recentWinLossValuesLastTurnIdx(0),
      lastSearchFactor(1.0),
      desiredDynamicPDAForWhite(0.0),
      patternBonusTable(std::move(pbTable)),
@@ -634,6 +651,7 @@ struct GTPEngine {
     moveViews.assign(newMoveHistory.size(), string());
     initialTurnNumber = hist.initialTurnNumber;
     recentWinLossValues.clear();
+    recentWinLossValuePlas.clear();
     updateDynamicPDA();
   }
 
@@ -690,6 +708,12 @@ struct GTPEngine {
   }
 
   void updateKomiIfNew(float newKomi) {
+    //Values from searches under a different komi do not count towards resignation. Controllers that resend
+    //the same komi every move must not lose the values.
+    if(newKomi != currentRules.komi) {
+      recentWinLossValues.clear();
+      recentWinLossValuePlas.clear();
+    }
     bot->setKomiIfNew(newKomi);
     currentRules.komi = newKomi;
   }
@@ -1351,9 +1375,17 @@ struct GTPEngine {
     //The chosen move's values, from White's side.
     const double winLossValue = 2.0 * ret["rootInfo"]["winrate"].get<double>() - 1.0;
     const double lead = ret["rootInfo"]["scoreLead"].get<double>();
+    //As genMove records its searches below: a second search of one position replaces the first.
+    const size_t turnIdx = moveHistory.size();
+    if(!recentWinLossValues.empty() && recentWinLossValuesLastTurnIdx == turnIdx) {
+      recentWinLossValues.pop_back();
+      recentWinLossValuePlas.pop_back();
+    }
     recentWinLossValues.push_back(winLossValue);
+    recentWinLossValuePlas.push_back(pla);
+    recentWinLossValuesLastTurnIdx = turnIdx;
     bool resigned = gargs.allowResignation && shouldResign(
-      rootBoard,rootHist,rootHist.getCurrentTurnNumber()-initialTurnNumber,pla,recentWinLossValues,lead,
+      rootBoard,rootHist,rootHist.getCurrentTurnNumber()-initialTurnNumber,pla,recentWinLossValues,recentWinLossValuePlas,lead,
       gargs.resignThreshold,gargs.resignConsecTurns,gargs.resignMinScoreDifference,gargs.resignMinMovesPerBoardArea
     );
     double timeTaken = genmoveTimer.getSeconds();
@@ -1454,13 +1486,23 @@ struct GTPEngine {
     }
 
     //Record data for resignation or adjusting handicap behavior ------------------------
+    //Searching the same position again, which can happen with the commands that search without playing the move,
+    //replaces the earlier value so that it does not count as another turn.
+    //Uses our own moveHistory since the one in search restarts upon consecutive moves by the same side.
+    size_t turnIdx = moveHistory.size();
+    if(!recentWinLossValues.empty() && recentWinLossValuesLastTurnIdx == turnIdx) {
+      recentWinLossValues.pop_back();
+      recentWinLossValuePlas.pop_back();
+    }
     recentWinLossValues.push_back(winLossValue);
+    recentWinLossValuePlas.push_back(pla);
+    recentWinLossValuesLastTurnIdx = turnIdx;
 
     //Decide whether we should resign---------------------
     //KataGame fork (abscls-il4e.4): the game's moves since its first turn number (shouldResign)
     bool resigned = gargs.allowResignation && shouldResign(
       search->getRootBoard(),search->getRootHist(),search->getRootHist().getCurrentTurnNumber()-initialTurnNumber,pla,
-      recentWinLossValues,lead,
+      recentWinLossValues,recentWinLossValuePlas,lead,
       gargs.resignThreshold,gargs.resignConsecTurns,gargs.resignMinScoreDifference,gargs.resignMinMovesPerBoardArea
     );
 
