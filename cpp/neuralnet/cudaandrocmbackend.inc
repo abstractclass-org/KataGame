@@ -6520,6 +6520,15 @@ struct ForwardGraphCache {
   // RDNA2 to RDNA4 GPUs), while each captured batch size holds GPU memory in every server thread
   // (about 4 MiB per batch size per thread for tf3-b11c768 on CUDA).
   static constexpr int MAX_CAPTURED_BATCH_SIZE = 256;
+  // KataGame fork (abscls-orqq): the passes of one batch size are of 4 kinds: with the aux outputs or without (a row
+  // asks for them, ValueHeadExtraBufs::wantAux), from packed inputs or from floats (NNResultBuf::rowSpatialPacked).
+  // A graph replays the kind that it captured, so each kind has its own entry here, with its own count of uses: the
+  // first use of a kind allocates that kind's scratch buffers. Self-play uses one kind, so it holds one graph a size.
+  static constexpr int KINDS_OF_PASS = 4;
+  static int entryOf(int batchSize, bool wantAux, bool packed) {
+    return batchSize * KINDS_OF_PASS + (wantAux ? 2 : 0) + (packed ? 1 : 0);
+  }
+  // The vectors are by entryOf.
   std::vector<cudaGraphExec_t> execs;
   std::vector<int> calls;
   std::vector<int> failedCaptures;
@@ -6530,6 +6539,9 @@ struct ForwardGraphCache {
     for(cudaGraphExec_t e: execs)
       if(e != nullptr) (void)cudaGraphExecDestroy(e);
     execs.clear();
+  }
+  int numGraphs() const {
+    return (int)(execs.size() - std::count(execs.begin(), execs.end(), nullptr));
   }
 };
 
@@ -6988,6 +7000,11 @@ ComputeHandle* NeuralNet::createComputeHandle(
     logger->write(
       "Cuda backend thread " + Global::intToString(serverThreadIdx) + ": using CUDA graphs for forward passes at batch sizes up to " +
       Global::intToString(ForwardGraphCache::MAX_CAPTURED_BATCH_SIZE));
+  // KataGame fork (abscls-orqq): a run that asks for graphs does not lose them in silence.
+  if(logger != NULL && context->useCudaGraphs && !gpuHandle->graphCache.enabled)
+    logger->write(
+      "WARNING: Cuda backend thread " + Global::intToString(serverThreadIdx) +
+      ": cudaUseCudaGraphs is on, but this network runs in FP32, and only FP16 uses CUDA graphs");
   return gpuHandle;
 }
 #else  // KATAGO_GPU_HIP
@@ -7094,6 +7111,14 @@ void NeuralNet::freeComputeHandle(ComputeHandle* gpuHandle) {
 bool NeuralNet::isUsingFP16(const ComputeHandle* handle) {
   return handle->usingFP16;
 }
+
+#ifdef KATAGO_GPU_CUDA
+// KataGame fork (abscls-orqq): the graphs that the handle holds (tests/enclosure/testcudagraphs.cpp).
+int cudaBackendNumGraphs(const ComputeHandle* handle);
+int cudaBackendNumGraphs(const ComputeHandle* handle) {
+  return handle->graphCache.numGraphs();
+}
+#endif
 
 bool NeuralNet::setIsWarmup(const ComputeHandle* handle, bool isWarmup) {
   CudaHandles* cudaHandles = handle->cudaHandles.get();
@@ -7416,17 +7441,20 @@ void NeuralNet::freeInputBuffers(InputBuffers* inputBuffers) {
 
 
 template<class F>
-static void runForwardMaybeGraph(ComputeHandle* gpuHandle, int batchSize, cudaStream_t stream, F&& runDeviceForward) {
+static void runForwardMaybeGraph(
+  ComputeHandle* gpuHandle, int batchSize, bool wantAux, bool packed, cudaStream_t stream, F&& runDeviceForward
+) {
   CudaHandles* cudaHandles = gpuHandle->cudaHandles.get();
   ForwardGraphCache& gc = gpuHandle->graphCache;
   if(!gc.enabled || batchSize > ForwardGraphCache::MAX_CAPTURED_BATCH_SIZE) {
     runDeviceForward();
     return;
   }
-  if((int)gc.execs.size() <= batchSize) {
-    gc.execs.resize(batchSize + 1, nullptr);
-    gc.calls.resize(batchSize + 1, 0);
-    gc.failedCaptures.resize(batchSize + 1, 0);
+  const int entry = ForwardGraphCache::entryOf(batchSize, wantAux, packed);
+  if((int)gc.execs.size() <= entry) {
+    gc.execs.resize(entry + 1, nullptr);
+    gc.calls.resize(entry + 1, 0);
+    gc.failedCaptures.resize(entry + 1, 0);
   }
   // An uncaptured pass. On ROCm, a pass during which a CK GEMM choice was still being timed or
   // decided does not count as a use, since the next pass may still take different kernels.
@@ -7435,36 +7463,36 @@ static void runForwardMaybeGraph(ComputeHandle* gpuHandle, int batchSize, cudaSt
     cudaHandles->ckGemmTuningActive = false;
     runDeviceForward();
     if(cudaHandles->ckGemmTuningActive)
-      gc.calls[batchSize] = 0;
+      gc.calls[entry] = 0;
 #else
     runDeviceForward();
 #endif
   };
   if(cudaHandles->isWarmup) {
-    if(gc.calls[batchSize] < 1)
-      gc.calls[batchSize] = 1;
+    if(gc.calls[entry] < 1)
+      gc.calls[entry] = 1;
     runUncaptured();
     return;
   }
-  if(gc.execs[batchSize] != nullptr) {
-    CUDA_ERR("getOutput graph launch", cudaGraphLaunch(gc.execs[batchSize], stream));
+  if(gc.execs[entry] != nullptr) {
+    CUDA_ERR("getOutput graph launch", cudaGraphLaunch(gc.execs[entry], stream));
     return;
   }
-  if(gc.failedCaptures[batchSize] >= ForwardGraphCache::MAX_CAPTURE_ATTEMPTS || ++gc.calls[batchSize] < 2) {
+  if(gc.failedCaptures[entry] >= ForwardGraphCache::MAX_CAPTURE_ATTEMPTS || ++gc.calls[entry] < 2) {
     runUncaptured();
     return;
   }
   auto giveUp = [&](const string& why) {
     (void)cudaGetLastError();
-    gc.failedCaptures[batchSize]++;
+    gc.failedCaptures[entry]++;
     if(cudaHandles->logger != NULL)
       cudaHandles->logger->write(
 #ifdef KATAGO_GPU_HIP
-        "ROCm backend: HIP graph capture failed for batch size " + Global::intToString(batchSize) + " (" + why + "), " +
+        "ROCm backend: HIP graph capture failed for batch size " + Global::intToString(batchSize) + (wantAux ? " with the aux outputs (" : " (") + why + "), " +
 #else
-        "Cuda backend: CUDA graph capture failed for batch size " + Global::intToString(batchSize) + " (" + why + "), " +
+        "Cuda backend: CUDA graph capture failed for batch size " + Global::intToString(batchSize) + (wantAux ? " with the aux outputs (" : " (") + why + "), " +
 #endif
-        (gc.failedCaptures[batchSize] >= ForwardGraphCache::MAX_CAPTURE_ATTEMPTS ?
+        (gc.failedCaptures[entry] >= ForwardGraphCache::MAX_CAPTURE_ATTEMPTS ?
          "this batch size will run uncaptured from now on" : "running this batch uncaptured and retrying the capture later"));
     runUncaptured();
   };
@@ -7473,7 +7501,7 @@ static void runForwardMaybeGraph(ComputeHandle* gpuHandle, int batchSize, cudaSt
   // uncaptured and capture on a later use of this batch size.
   std::shared_lock<std::shared_mutex> captureLock(rocmGraphCaptureMutex(), std::try_to_lock);
   if(!captureLock.owns_lock()) {
-    gc.calls[batchSize] = 1;
+    gc.calls[entry] = 1;
     runUncaptured();
     return;
   }
@@ -7482,6 +7510,7 @@ static void runForwardMaybeGraph(ComputeHandle* gpuHandle, int batchSize, cudaSt
     giveUp("begin capture");
     return;
   }
+  string thrown;  // KataGame fork: the exception's text, for the log
   bool threw = false;
 #ifdef KATAGO_GPU_HIP
   cudaHandles->ckGemmTuningActive = false;
@@ -7489,8 +7518,9 @@ static void runForwardMaybeGraph(ComputeHandle* gpuHandle, int batchSize, cudaSt
   try {
     runDeviceForward();
   }
-  catch(const std::exception&) {
+  catch(const std::exception& e) {
     threw = true;
+    thrown = e.what();
   }
   cudaGraph_t graph = nullptr;
   cudaError_t endErr = cudaStreamEndCapture(stream, &graph);
@@ -7513,7 +7543,7 @@ static void runForwardMaybeGraph(ComputeHandle* gpuHandle, int batchSize, cudaSt
         ++it;
     }
 #endif
-    giveUp(threw ? "exception during capture" : tuningDuringCapture ? "GEMM tuning during capture" : cudaGetErrorString(endErr));
+    giveUp(threw ? "exception during capture: " + thrown : tuningDuringCapture ? string("GEMM tuning during capture") : string(cudaGetErrorString(endErr)));
     return;
   }
   cudaGraphExec_t exec = nullptr;
@@ -7535,7 +7565,7 @@ static void runForwardMaybeGraph(ComputeHandle* gpuHandle, int batchSize, cudaSt
     giveUp(string("first launch: ") + cudaGetErrorString(launchErr));
     return;
   }
-  gc.execs[batchSize] = exec;
+  gc.execs[entry] = exec;
 }
 
 void NeuralNet::getOutput(
@@ -7740,11 +7770,7 @@ void NeuralNet::getOutput(
   );
   };
 
-  //KataGame fork (abscls-orqq): a graph replays the pass that it captured, and a pass with the aux outputs differs.
-  if(extra.wantAux)
-    runDeviceForward();
-  else
-    runForwardMaybeGraph(gpuHandle, batchSize, stream, runDeviceForward);
+  runForwardMaybeGraph(gpuHandle, batchSize, extra.wantAux, packed, stream, runDeviceForward);
 
   CUDA_ERR("getOutput",cudaMemcpyAsync(inputBuffers->policyPassResults, buffers->policyPassBuf, inputBuffers->singlePolicyPassResultBytes*batchSize, cudaMemcpyDeviceToHost, stream));
   const bool policyOptimismChannel = numPolicyChannels == 2 || (numPolicyChannels == 4 && modelVersion >= 16);
