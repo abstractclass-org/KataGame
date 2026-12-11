@@ -718,6 +718,21 @@ struct GTPEngine {
     currentRules.komi = newKomi;
   }
 
+  //KataGame fork (abscls-orqq): upstream's lines of genMove, in one place for genMoveRootViews too.
+  //Searching the same position again, which can happen with the commands that search without playing the move,
+  //replaces the earlier value so that it does not count as another turn.
+  //Uses our own moveHistory since the one in search restarts upon consecutive moves by the same side.
+  void recordWinLossValue(Player pla, double winLossValue) {
+    size_t turnIdx = moveHistory.size();
+    if(!recentWinLossValues.empty() && recentWinLossValuesLastTurnIdx == turnIdx) {
+      recentWinLossValues.pop_back();
+      recentWinLossValuePlas.pop_back();
+    }
+    recentWinLossValues.push_back(winLossValue);
+    recentWinLossValuePlas.push_back(pla);
+    recentWinLossValuesLastTurnIdx = turnIdx;
+  }
+
   void updateDynamicPDA() {
     updateDynamicPDAHelper(
       bot->getRootBoard(),bot->getRootHist(),
@@ -1375,15 +1390,7 @@ struct GTPEngine {
     //The chosen move's values, from White's side.
     const double winLossValue = 2.0 * ret["rootInfo"]["winrate"].get<double>() - 1.0;
     const double lead = ret["rootInfo"]["scoreLead"].get<double>();
-    //As genMove records its searches below: a second search of one position replaces the first.
-    const size_t turnIdx = moveHistory.size();
-    if(!recentWinLossValues.empty() && recentWinLossValuesLastTurnIdx == turnIdx) {
-      recentWinLossValues.pop_back();
-      recentWinLossValuePlas.pop_back();
-    }
-    recentWinLossValues.push_back(winLossValue);
-    recentWinLossValuePlas.push_back(pla);
-    recentWinLossValuesLastTurnIdx = turnIdx;
+    recordWinLossValue(pla,winLossValue);
     bool resigned = gargs.allowResignation && shouldResign(
       rootBoard,rootHist,rootHist.getCurrentTurnNumber()-initialTurnNumber,pla,recentWinLossValues,recentWinLossValuePlas,lead,
       gargs.resignThreshold,gargs.resignConsecTurns,gargs.resignMinScoreDifference,gargs.resignMinMovesPerBoardArea
@@ -1486,17 +1493,7 @@ struct GTPEngine {
     }
 
     //Record data for resignation or adjusting handicap behavior ------------------------
-    //Searching the same position again, which can happen with the commands that search without playing the move,
-    //replaces the earlier value so that it does not count as another turn.
-    //Uses our own moveHistory since the one in search restarts upon consecutive moves by the same side.
-    size_t turnIdx = moveHistory.size();
-    if(!recentWinLossValues.empty() && recentWinLossValuesLastTurnIdx == turnIdx) {
-      recentWinLossValues.pop_back();
-      recentWinLossValuePlas.pop_back();
-    }
-    recentWinLossValues.push_back(winLossValue);
-    recentWinLossValuePlas.push_back(pla);
-    recentWinLossValuesLastTurnIdx = turnIdx;
+    recordWinLossValue(pla,winLossValue);
 
     //Decide whether we should resign---------------------
     //KataGame fork (abscls-il4e.4): the game's moves since its first turn number (shouldResign)

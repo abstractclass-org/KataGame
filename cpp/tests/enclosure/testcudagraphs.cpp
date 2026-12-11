@@ -14,24 +14,28 @@
 // bytes: for each batch size from 1 to MAX_BATCH (default 64), the same calls go to a handle with graphs and to one
 //   without, and every output must have the same bytes. A graph is captured at the second use of a batch size and kind
 //   of pass, so each kind runs three times or more, on other rows each time: a graph that replays an old input shows.
-//   Passes with and without the aux outputs take turns at the end, so a graph of the wrong kind shows too. A second
-//   handle without graphs gives the control: where the two differ, the backend is not deterministic. The test also
-//   fails when a graph is missing.
-// churn: for SECONDS (default 60), one thread builds a handle, captures graphs, compares their outputs and frees the
-//   handle, again and again, while another thread builds, calibrates, uses and frees handles, as a run does when it
-//   loads a network. A capture may fail there (a free waits for the device), but every output must stay the same.
+//   Passes with and without the aux outputs take turns at the end, so a graph of the wrong kind shows too. Then every
+//   size runs once more, from the largest down: a graph that a later capture spoiled shows. A second handle without
+//   graphs gives the control: where the two differ, the backend is not deterministic. Last, captures that fail (the
+//   backend's hook for this test): the call whose capture failed must have the right outputs too, and after 3 failures
+//   the size runs without a graph. The test also fails when a graph is missing, when a capture fails by itself, and
+//   when the outputs say nothing (a value that is not finite, or the same outputs for other rows).
+// churn: for SECONDS (default 60), two threads build, calibrate, use and free handles again and again, and each
+//   captures graphs and compares its outputs, as a run does when it loads a network while the old one plays. A capture
+//   may fail there (a free waits for the device), but every output must stay the same, and most captures must succeed.
 // memory: the GPU memory of the graphs of batch sizes 1 to MAX_BATCH (default 64), for two handles (a run's two server
 //   threads) and for four (while it holds two networks). Other programs on the GPU disturb it.
 //
 // The last line is the verdict: "testcudagraphs MODE: PASS ..." (exit 0) or "... FAIL ..." (exit 1).
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
-#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -49,6 +53,7 @@ using namespace std;
 
 //neuralnet/cudaandrocmbackend.inc
 int cudaBackendNumGraphs(const ComputeHandle* handle);
+void cudaBackendFailCaptures(ComputeHandle* handle, int count);
 
 namespace {
 
@@ -196,8 +201,7 @@ struct Engine {
         buf.rowSpatialBits.assign(packed, packed + rows.words);
       else {
         buf.rowSpatialBuf.resize((size_t)rows.channels * area);
-        for(int e = 0; e < rows.channels * area; e++)
-          buf.rowSpatialBuf[e] = (float)((packed[e / 32] >> (e % 32)) & 1u);
+        NNInputs::unpackSpatialBits(packed, buf.rowSpatialBuf.data(), rows.channels * area);
       }
       buf.rowGlobalBuf.assign(
         rows.global.begin() + row * rows.globals, rows.global.begin() + (row + 1) * rows.globals);
@@ -272,6 +276,30 @@ int verdict(const string& mode, const string& fault, const string& facts) {
   return fault.empty() ? 0 : 1;
 }
 
+bool allFinite(const vector<float>& a) {
+  return std::all_of(a.begin(), a.end(), [](float v) { return std::isfinite(v); });
+}
+
+//Captures that fail, on a handle of their own: "" when every call has off's outputs, the size whose captures failed
+//3 times (MAX_CAPTURE_ATTEMPTS) holds no graph, and another size still gets its own.
+string testFailures(Net& net, Engine& off, int maxBatch) {
+  Engine broken(net, true, maxBatch);
+  const int before = net.failedCaptures();
+  cudaBackendFailCaptures(broken.handle, 3);
+  //The size's first use captures nothing, the next 3 fail, and 2 more run on the old path.
+  for(int use = 0; use < 6; use++)
+    if(!sameBytes(off.run(maxBatch, 11 * use, PLAIN), broken.run(maxBatch, 11 * use, PLAIN)))
+      return "use " + to_string(use + 1) + " of a size whose captures fail has other outputs";
+  if(net.failedCaptures() - before != 3 || broken.graphs() != 0)
+    return to_string(net.failedCaptures() - before) + " captures failed and " + to_string(broken.graphs()) +
+      " graphs were made, not 3 and 0";
+  cudaBackendFailCaptures(broken.handle, 0);
+  for(int use = 0; use < 3; use++)
+    if(!sameBytes(off.run(1, 11 * use, PLAIN), broken.run(1, 11 * use, PLAIN)))
+      return "batch size 1 has other outputs after another size's failures";
+  return maxBatch == 1 || broken.graphs() == 1 ? "" : "batch size 1 got no graph after another size's failures";
+}
+
 int testBytes(Net& net, int maxBatch) {
   Engine off(net, false, maxBatch), control(net, false, maxBatch), on(net, true, maxBatch);
   if(!NeuralNet::isUsingFP16(on.handle))
@@ -284,43 +312,62 @@ int testBytes(Net& net, int maxBatch) {
     kinds.insert(kinds.end(), {AUX, AUX, AUX, PLAIN, AUX});
   const set<int> floatSizes = {1, std::min(7, maxBatch), maxBatch};
   int calls = 0, different = 0, unstable = 0, wantGraphs = 0, first = 0;
+  bool saysNothing = false;
+  //A call on the handle without graphs and on the one with them, on other rows than the call before.
+  auto compare = [&](int n, const Kind& kind, const string& call) {
+    first += 17;
+    const vector<float> a = off.run(n, first, kind);
+    calls++;
+    if(!sameBytes(a, on.run(n, first, kind)) && different++ < 10)
+      fprintf(stderr, "batch size %d, %s (%s): graphs on and off differ\n", n, call.c_str(), kind.name().c_str());
+    return a;
+  };
   for(int n = 1; n <= maxBatch; n++) {
     vector<Kind> todo = kinds;
     if(floatSizes.count(n))
       todo.insert(todo.end(), {FLOATS, FLOATS, FLOATS, PLAIN});
     wantGraphs += 1 + (net.hasAux ? 1 : 0) + (floatSizes.count(n) ? 1 : 0);
+    vector<float> last;  //the outputs of the size's first call
     for(size_t k = 0; k < todo.size(); k++) {
-      first += 17;
-      const vector<float> a = off.run(n, first, todo[k]);
-      const vector<float> b = on.run(n, first, todo[k]);
-      calls++;
-      if(!sameBytes(a, b)) {
-        if(different++ < 10)
-          fprintf(stderr, "batch size %d, call %d (%s): graphs on and off differ\n",
-                  n, (int)k + 1, todo[k].name().c_str());
-      }
-      if(k == 0 && !sameBytes(a, control.run(n, first, todo[k]))) {
-        if(unstable++ < 10)
-          fprintf(stderr, "batch size %d (%s): two handles without graphs differ\n", n, todo[k].name().c_str());
-      }
+      const vector<float> a = compare(n, todo[k], "call " + to_string(k + 1));
+      saysNothing = saysNothing || !allFinite(a) || (k == 1 && sameBytes(a, last));
+      if(k > 0)
+        continue;
+      last = a;
+      if(!sameBytes(a, control.run(n, first, todo[k])) && unstable++ < 10)
+        fprintf(stderr, "batch size %d (%s): two handles without graphs differ\n", n, todo[k].name().c_str());
     }
   }
+  for(int n = maxBatch; n >= 1; n--) {
+    compare(n, PLAIN, "the last round");
+    if(net.hasAux)
+      compare(n, AUX, "the last round");
+  }
+  const int failed = net.failedCaptures();
+  const string afterFailures = testFailures(net, off, maxBatch);
   string fault;
   if(different > 0)
     fault = to_string(different) + " calls differ";
+  else if(saysNothing)
+    fault = "the outputs say nothing: a value is not finite, or other rows gave the same outputs";
   else if(on.graphs() != wantGraphs)
     fault = "graphs are missing";
   else if(off.graphs() != 0)
     fault = "the handle without graphs holds some";
+  else if(failed > 0)
+    fault = "captures failed by themselves (see the log above)";
+  else
+    fault = afterFailures;
   return verdict("bytes", fault, Global::strprintf(
     "batch sizes 1 to %d, %d calls, %d graphs of %d, %d failed captures, aux outputs %s, the control differs at %d "
-    "sizes",
-    maxBatch, calls, on.graphs(), wantGraphs, net.failedCaptures(), net.hasAux ? "compared" : "absent in this network",
-    unstable));
+    "sizes, and after 3 captures made to fail: %s",
+    maxBatch, calls, on.graphs(), wantGraphs, failed, net.hasAux ? "compared" : "absent in this network",
+    unstable, afterFailures.empty() ? "the right outputs at each call" : afterFailures.c_str()));
 }
 
 int testChurn(Net& net, double seconds) {
   const int maxBatch = 64, sizes = 16, uses = 3;
+  const int minHandles = 10;  //of each thread: fewer say nothing about a capture beside a build or a free
   vector<vector<float>> want;
   {
     Engine off(net, false, maxBatch);
@@ -333,37 +380,31 @@ int testChurn(Net& net, double seconds) {
     return verdict("churn", trunk, "");
   const auto start = chrono::steady_clock::now();
   auto over = [&]() { return chrono::duration<double>(chrono::steady_clock::now() - start).count() > seconds; };
-  atomic<int> captured(0), different(0), handlesA(0), handlesB(0);
+  atomic<int> captured(0), wanted(0), different(0);
+  atomic<int> handles[2] = {{0}, {0}};
   atomic<bool> failed(false);
   string errors[2];
-  auto guarded = [&](int who, const function<void()>& f) {
+  //A thread's handles, one after another, each with graphs of the batch sizes from first on.
+  auto churn = [&](int who, int firstSize) {
     try {
-      while(!over() && !failed)
-        f();
+      while(!over() && !failed) {
+        Engine on(net, true, maxBatch);
+        for(int n = firstSize; n <= sizes; n++)
+          for(int use = 0; use < uses; use++)
+            if(!sameBytes(on.run(n, 31 * n + use, PLAIN), want[(size_t)(n - 1) * uses + use]))
+              different++;
+        captured += on.graphs();
+        wanted += sizes - firstSize + 1;
+        handles[who]++;
+      }
     }
     catch(const exception& e) {
       errors[who] = e.what();
       failed = true;
     }
   };
-  thread a([&]() {
-    guarded(0, [&]() {
-      Engine on(net, true, maxBatch);
-      for(int n = 1; n <= sizes; n++)
-        for(int use = 0; use < uses; use++)
-          if(!sameBytes(on.run(n, 31 * n + use, PLAIN), want[(size_t)(n - 1) * uses + use]))
-            different++;
-      captured += on.graphs();
-      handlesA++;
-    });
-  });
-  thread b([&]() {
-    guarded(1, [&]() {
-      Engine other(net, true, maxBatch);
-      other.run(4, handlesB, PLAIN);
-      handlesB++;
-    });
-  });
+  //The second thread's handles live shorter, so its builds and frees fall all over the first one's captures.
+  thread a(churn, 0, 1), b(churn, 1, sizes);
   a.join();
   b.join();
   string fault;
@@ -371,11 +412,13 @@ int testChurn(Net& net, double seconds) {
     fault = "an error: " + errors[0] + errors[1];
   else if(different > 0)
     fault = to_string(different) + " calls differ";
-  else if(handlesA == 0 || handlesB == 0 || captured == 0)
+  else if(handles[0] < minHandles || handles[1] < minHandles)
     fault = "too short to say anything";
+  else if(captured * 2 < wanted)
+    fault = "most captures failed";
   return verdict("churn", fault, Global::strprintf(
-    "%.0f s, %d handles that captured %d graphs of %d, beside %d handles built and freed, %d failed captures", seconds,
-    (int)handlesA, (int)captured, (int)handlesA * sizes, (int)handlesB, net.failedCaptures()));
+    "%.0f s, %d handles beside %d, each built, used and freed, %d graphs of %d captured, %d failed captures", seconds,
+    (int)handles[0], (int)handles[1], (int)captured, (int)wanted, net.failedCaptures()));
 }
 
 double usedMiB() {
@@ -394,9 +437,8 @@ int testMemory(Net& net, int maxBatch) {
     while((int)engines.size() < count)
       engines.push_back(make_unique<Engine>(net, true, maxBatch));
     //The first use of each size allocates its scratch buffers, the second captures its graph, and a third adds nothing.
-    double used[4];
-    used[0] = usedMiB();
-    for(int use = 1; use <= 3; use++) {
+    double used[3];
+    for(int use = 0; use < 3; use++) {
       for(size_t e = engines.size() - 2; e < engines.size(); e++)
         for(int n = 1; n <= maxBatch; n++)
           engines[e]->run(n, n, PLAIN);
@@ -410,8 +452,8 @@ int testMemory(Net& net, int maxBatch) {
     facts += Global::strprintf(
       "%s%d handles: %d graphs, the last two handles' graphs %.0f MiB (%.2f MiB each), a replay adds %.0f MiB, in all "
       "%.0f MiB",
-      facts.empty() ? "" : "; ", count, graphs, used[2] - used[1], (used[2] - used[1]) / (2.0 * maxBatch),
-      used[3] - used[2], used[3] - before);
+      facts.empty() ? "" : "; ", count, graphs, used[1] - used[0], (used[1] - used[0]) / (2.0 * maxBatch),
+      used[2] - used[1], used[2] - before);
   }
   const string trunk = net.missingTrunk();
   return verdict("memory", trunk.empty() ? fault : trunk, facts);

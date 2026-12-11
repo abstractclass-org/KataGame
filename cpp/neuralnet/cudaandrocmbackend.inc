@@ -6528,6 +6528,8 @@ struct ForwardGraphCache {
   static int entryOf(int batchSize, bool wantAux, bool packed) {
     return batchSize * KINDS_OF_PASS + (wantAux ? 2 : 0) + (packed ? 1 : 0);
   }
+  // For tests/enclosure/testcudagraphs.cpp: this many captures to come fail at their end (cudaBackendFailCaptures).
+  int capturesToFail = 0;
   // The vectors are by entryOf.
   std::vector<cudaGraphExec_t> execs;
   std::vector<int> calls;
@@ -7118,6 +7120,11 @@ int cudaBackendNumGraphs(const ComputeHandle* handle);
 int cudaBackendNumGraphs(const ComputeHandle* handle) {
   return handle->graphCache.numGraphs();
 }
+// KataGame fork (abscls-orqq): the handle's next count captures fail (tests/enclosure/testcudagraphs.cpp).
+void cudaBackendFailCaptures(ComputeHandle* handle, int count);
+void cudaBackendFailCaptures(ComputeHandle* handle, int count) {
+  handle->graphCache.capturesToFail = count;
+}
 #endif
 
 bool NeuralNet::setIsWarmup(const ComputeHandle* handle, bool isWarmup) {
@@ -7482,15 +7489,18 @@ static void runForwardMaybeGraph(
     runUncaptured();
     return;
   }
+  // KataGame fork (abscls-orqq): the failed pass, for the log.
+  const string pass =
+    Global::intToString(batchSize) + (wantAux ? " with the aux outputs" : "") + (packed ? "" : " from float inputs");
   auto giveUp = [&](const string& why) {
     (void)cudaGetLastError();
     gc.failedCaptures[entry]++;
     if(cudaHandles->logger != NULL)
       cudaHandles->logger->write(
 #ifdef KATAGO_GPU_HIP
-        "ROCm backend: HIP graph capture failed for batch size " + Global::intToString(batchSize) + (wantAux ? " with the aux outputs (" : " (") + why + "), " +
+        "ROCm backend: HIP graph capture failed for batch size " + pass + " (" + why + "), " +
 #else
-        "Cuda backend: CUDA graph capture failed for batch size " + Global::intToString(batchSize) + (wantAux ? " with the aux outputs (" : " (") + why + "), " +
+        "Cuda backend: CUDA graph capture failed for batch size " + pass + " (" + why + "), " +
 #endif
         (gc.failedCaptures[entry] >= ForwardGraphCache::MAX_CAPTURE_ATTEMPTS ?
          "this batch size will run uncaptured from now on" : "running this batch uncaptured and retrying the capture later"));
@@ -7510,13 +7520,17 @@ static void runForwardMaybeGraph(
     giveUp("begin capture");
     return;
   }
-  string thrown;  // KataGame fork: the exception's text, for the log
+  string thrown;  // KataGame fork (abscls-orqq): the exception's text, for the log
   bool threw = false;
 #ifdef KATAGO_GPU_HIP
   cudaHandles->ckGemmTuningActive = false;
 #endif
   try {
     runDeviceForward();
+    if(gc.capturesToFail > 0) {
+      gc.capturesToFail--;
+      throw StringError("a test asked for this failure");
+    }
   }
   catch(const std::exception& e) {
     threw = true;

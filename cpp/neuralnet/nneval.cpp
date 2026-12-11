@@ -731,9 +731,8 @@ void NNEvaluator::maybeWarmupComputeHandle(ComputeHandle* gpuHandle, int serverT
   //KataGame fork (abscls-orqq): on CUDA only, as before upstream's 1a5cca87. The other backends have no set-up that a
   //first pass would do early, and each start of a browser module or of a bot on the CPU would pay for the evaluation.
 #if !defined(USE_CUDA_BACKEND)
-  (void)serverThreadIdx;
   return;
-#else
+#endif
 
   // The backend reports which warmup it needs (see NeuralNet::WarmupConfig). Every backend gets at
   // least one forward pass at batch size 1. GPU libraries defer some one-time setup to the first
@@ -815,7 +814,6 @@ void NNEvaluator::maybeWarmupComputeHandle(ComputeHandle* gpuHandle, int serverT
     runBatch(batchSize);
 
   NeuralNet::freeInputBuffers(inputBuffers);
-#endif
 }
 
 NNEvalBenchmarkResult NNEvaluator::benchmarkPureForward(
