@@ -322,19 +322,19 @@ class Metrics:
         # the batch can have, and a column for each place that a group can have, of n // num_groups rounded up.
         group = torch.arange(max(1, batch // group_size), device=n.device).unsqueeze(1)
         place = group + num_groups * torch.arange(min(batch, 2 * group_size - 1), device=n.device)
-        has_rows = (group < num_groups) & (n >= 2)
-        member = (place < n) & has_rows
+        active = (group < num_groups) & (n >= 2)  # the groups that have rows
+        member = (place < n) & active
         rows = order[place.clamp(max=batch - 1)]
         regret = target_regret[rows]
         low = regret.masked_fill(~member, math.inf).amin(dim=1, keepdim=True)
         high = regret.masked_fill(~member, -math.inf).amax(dim=1, keepdim=True)
         r_norm = (regret - low) / (high - low + 1e-8)
-        # A place without a row has the probability 0. A group without rows has finite values that the sum leaves out:
-        # a softmax of no row would be NaN, in the gradients too.
-        ranking = pred_ranking[rows].masked_fill(~member & has_rows, -math.inf)
+        # A place without a row has the probability 0. A group without rows has zeros, which the sum leaves out: a
+        # softmax of no row would be NaN, in the gradients too. So the loss reads no output of a row that takes no part.
+        ranking = torch.where(member, pred_ranking[rows], torch.where(active, -math.inf, 0.0))
         gain = (r_norm.pow(2) * regret).masked_fill(~member, 0.0)
         losses = -torch.logsumexp(torch.log_softmax(ranking, dim=1) + gain, dim=1)
-        total = losses.masked_fill(~has_rows.squeeze(1), 0.0).sum()
+        total = losses.masked_fill(~active.squeeze(1), 0.0).sum()
         return total / num_groups * n
 
     def loss_income_samplewise(self, pred_logits, target, weight, mask, mask_sum_hw, global_weight, income_mask=None):

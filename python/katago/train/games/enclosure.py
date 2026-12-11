@@ -111,28 +111,30 @@ def tables(symmetry, device):
     return _TABLES[key]
 
 
-# Offsets toward a lexicographically lower point: only an edge's upper end is stored in them.
-DOWNWARD = [k for k, (dx, dy) in enumerate(OFFSETS) if (dx, dy) < (0, 0)]
+# The indices that the edge planes' augmentation reads, on the device once. An index by a mask, by a list or by a tensor
+# of the CPU makes the trainer's main thread wait for the GPU at each batch (abscls-0mqp).
+@functools.lru_cache(maxsize=None)
+def _downward(device):
+    """The offsets toward a lexicographically lower point: only an edge's upper end is stored in them."""
+    return torch.tensor([k for k, (dx, dy) in enumerate(OFFSETS) if (dx, dy) < (0, 0)], device=device)
 
 
-# The indices that the edge planes' augmentation reads, on the device once for each symmetry. An index by a mask, by a
-# list or by a tensor of the CPU makes the trainer's main thread wait for the GPU at each batch (abscls-0mqp).
 @functools.lru_cache(maxsize=None)
 def _edge_indices(symmetry, device):
-    """((from, to) of the forward moves, (from, to) of the canonical edges, the downward offsets): the actions with a
-    place in tables' forward and edge, and that place."""
+    """(from, to) of the forward moves and (from, to) of the canonical edges: the actions with a place in tables'
+    forward and edge, and that place."""
     forward, _, edge, _ = _tables(symmetry)
     moves = []
     for table in (forward, edge):
         start = np.flatnonzero(table >= 0)
         moves.append((torch.from_numpy(start).to(device), torch.from_numpy(table[start]).to(device)))
-    return (*moves, torch.tensor(DOWNWARD, device=device))
+    return moves
 
 
 def _permute_edges(values, symmetry, both_ends):
     """values (N, G, NUM_ACTIONS) indexed by (point, offset): the images' entries. One-end rows (an edge at its
     lower end) move by canonical edge; rows with both_ends (N,) set move entry by entry (forward)."""
-    forward, edge, _ = _edge_indices(symmetry, values.device)
+    forward, edge = _edge_indices(symmetry, values.device)
     one_end, moved = torch.zeros_like(values), torch.zeros_like(values)
     one_end[:, :, edge[1]] = values[:, :, edge[0]]
     moved[:, :, forward[1]] = values[:, :, forward[0]]
@@ -148,8 +150,7 @@ def apply_symmetry_inputs(binary_inputs, symmetry):
     edges = binary_inputs[:, EDGE_PLANES_START:FEATURE_PLANES_START]  # N, groups * offsets, y, x
     # N, group, offset, y, x -> N, group, (y, x, offset): the action index layout.
     edges = edges.reshape(n, NUM_EDGE_GROUPS, NUM_OFFSETS, SIZE * SIZE)
-    downward = _edge_indices(symmetry, edges.device)[2]
-    both_ends = (edges[:, :, downward] != 0).flatten(1).any(dim=1)  # (N,)
+    both_ends = (edges[:, :, _downward(edges.device)] != 0).flatten(1).any(dim=1)  # (N,)
     edges = edges.permute(0, 1, 3, 2).reshape(n, NUM_EDGE_GROUPS, NUM_ACTIONS)
     edges = _permute_edges(edges, symmetry, both_ends)
     edges = edges.reshape(n, NUM_EDGE_GROUPS, SIZE * SIZE, NUM_OFFSETS).permute(0, 1, 3, 2).reshape(n, NUM_EDGE_GROUPS * NUM_OFFSETS, SIZE, SIZE)

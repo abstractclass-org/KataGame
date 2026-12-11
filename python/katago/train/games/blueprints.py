@@ -184,12 +184,12 @@ def _hand_moves(symmetry, shifts):
 def _move_planes(planes, moves):
     """The planes (N, C, y, x), each moved by its own (x, y) of ``moves``, (N, C) tensors: a point that leaves the
     board goes, and the points that nothing reaches are 0."""
-    for dim, move in ((3, moves[0]), (2, moves[1])):
-        source = torch.arange(MAX_BOARD_LEN, device=planes.device) - move.unsqueeze(2)  # (N, C, the board's side)
-        inside = (source >= 0) & (source < MAX_BOARD_LEN)
-        source, inside = source.unsqueeze(5 - dim), inside.unsqueeze(5 - dim)  # one size on the other axis
-        planes = planes.gather(dim, source.clamp(0, MAX_BOARD_LEN - 1).expand(planes.shape)) * inside
-    return planes
+    side = torch.arange(MAX_BOARD_LEN, device=planes.device)
+    x = side - moves[0][:, :, None, None]  # the point that each point reads: (N, C, 1, x) and (N, C, y, 1)
+    y = side[:, None] - moves[1][:, :, None, None]
+    outside = (x < 0) | (x >= MAX_BOARD_LEN) | (y < 0) | (y >= MAX_BOARD_LEN)
+    source = (y * MAX_BOARD_LEN + x).masked_fill(outside, 0)
+    return planes.flatten(2).gather(2, source.flatten(2)).view(planes.shape).masked_fill(outside, 0)
 
 
 def _remap_planes(out, first, count, moves):

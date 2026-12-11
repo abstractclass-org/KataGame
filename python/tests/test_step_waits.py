@@ -8,6 +8,7 @@
 - The batch ahead (OneBatchAhead) keeps the reader's batches and draws. The scale that the watcher reads before
   scaler.update() is the one that update() sets."""
 import os
+import pathlib
 import sys
 
 import pytest
@@ -22,14 +23,14 @@ from katago.train.metrics_pytorch import Metrics  # noqa: E402
 from katago.train.model_pytorch import Model  # noqa: E402
 import reference_symmetries  # noqa: E402
 from test_game_module import random_batch  # noqa: E402
+from test_loss_gradients import SCALES  # noqa: E402
 from test_npz_reader_batches import assert_equal_batches, config, read, write_rows  # noqa: E402
 
 # Each game with the inputs version and the heads that its runs train.
 GAMES = [("blueprints", 15, "regret,intrinsic"), ("enclosure", 9, "regret,swing"), ("connect4", 9, "regret"),
          ("tak", 14, "regret,swing,intrinsic,ending")]
-LOSS_ARGS = dict(soft_policy_weight_scale=8.0, disable_optimistic_policy=False, meta_kata_only_soft_policy=False,
-                 value_loss_scale=0.6, td_value_loss_scales=[0.6, 0.6, 0.6], seki_loss_scale=1.0,
-                 variance_time_loss_scale=1.0, main_loss_scale=None, intermediate_loss_scale=None)
+LOSS_ARGS = dict(SCALES, disable_optimistic_policy=False, meta_kata_only_soft_policy=False, main_loss_scale=None,
+                 intermediate_loss_scale=None)
 
 
 class NoWaits(TorchDispatchMode):
@@ -78,11 +79,17 @@ def fresh_tables():
     """No table that a game keeps on a device, before the test and after it: its tables are fake."""
     def clear():
         enclosure._TABLES.clear()
-        for table in (enclosure._edge_indices, tak._input_order, tak._policy_sources, tak._patterns):
+        for table in (enclosure._downward, enclosure._edge_indices, tak._input_order, tak._policy_sources,
+                      tak._patterns):
             table.cache_clear()
     clear()
     yield
     clear()
+
+
+def test_every_game_is_checked():
+    modules = {path.stem for path in pathlib.Path(games.__file__).parent.glob("*.py")} - {"__init__"}
+    assert modules == {game for game, _, _ in GAMES}, "GAMES lists each game module, with its runs' inputs and heads"
 
 
 @pytest.mark.parametrize("game,inputs_version,heads", GAMES)
@@ -130,7 +137,7 @@ def test_the_augmentation_gives_the_rows_of_the_old_code(tmp_path, monkeypatch, 
     if game == "enclosure":
         edges = planes[:16, enclosure.EDGE_PLANES_START:enclosure.FEATURE_PLANES_START].view(
             16, enclosure.NUM_EDGE_GROUPS, enclosure.NUM_OFFSETS, enclosure.SIZE, enclosure.SIZE)
-        edges[:, :, enclosure.DOWNWARD] = 0.0
+        edges[:, :, enclosure._downward(edges.device)] = 0.0
         global_inputs[:, 0] = torch.arange(32) % 2  # the player to move
     old_inputs = getattr(reference_symmetries, f"{game}_inputs")
     old_policy_targets = getattr(reference_symmetries, f"{game}_policy_targets")
@@ -145,7 +152,8 @@ def test_the_augmentation_gives_the_rows_of_the_old_code(tmp_path, monkeypatch, 
 
 def authors_ranking_loss(pred_ranking, target_regret, weight, global_weight, group_size=32):
     """The loss of the authors' code (minizero/learner/train.py), as Metrics.loss_regret_ranking was before its shapes
-    were fixed (KataGame bcef0faa): it picks the rows with nonzero and loops over the groups."""
+    were fixed (KataGame bcef0faa), but for the stable sort: it picks the rows with nonzero and loops over the groups.
+    The sort before was not stable, so it dealt rows of one regret to the groups in another order."""
     rows = torch.nonzero((weight > 0) & (global_weight > 0), as_tuple=False).view(-1)
     n = int(rows.shape[0])
     if n < 2:

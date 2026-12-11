@@ -1890,10 +1890,9 @@ def _main_impl(rank: int, world_size: int, args, multi_gpu_device_ids, readpipes
                 # Store parameters to later calculate empirical step vector length
                 step_norm_tracker.capture(ddp_model, is_print_batch=is_print_batch)
 
-                # KataGame fork (abscls-0mqp): the step's one wait for the GPU. KataGo reads the metrics after the
-                # optimizer's step: a second wait, after the gradient scaler's check in scaler.step. They are all known
-                # before it, so the read comes first, and the check then finds its value ready. The next batch is
-                # prepared before the wait. This batch goes first, so the next one takes its memory on the GPU.
+                # KataGame fork (abscls-0mqp): the step's one wait for the GPU is the metrics' read. It comes before the
+                # optimizer's step (KataGo's comes after it), so the check in scaler.step finds its value ready. The
+                # next batch is prepared before the wait, and this batch goes first: the next one takes its memory.
                 del model_outputs, postprocessed, loss, batch
                 batches.prepare()
                 # The grad-scale floor (abscls-8mbo) needs the scale after scaler.update(). Only with a floor, which
