@@ -17,14 +17,14 @@
 //
 // The functions: the reach of both players' stars (star_reach, with its budget), the same with the far steps and the
 // flood, the packed fill that each network evaluation calls (NNInputs::fillRowV14Packed to fillRowV16Packed,
-// nneval.cpp) and the float fill that the training rows call (NNInputs::fillRowV14 to fillRowV16, trainingwrite.cpp), at the
-// identity. It prints, for each source and for all the positions: their count, then for each function the mean, the
-// median, the 99th percentile and the most microseconds a position, the mean of the reach over the mean of version 14's
-// packed fill, each fill of versions 15 and 16 over the version's before (means), and the mean and the 99th percentile
-// of their packed fills less the version's before, from each position's least times. Then the reach's values with the
-// far steps (all its stars) and its work units (both players' sum: the mean and the most, of the near steps and of the
-// rest), and a sum of the results, so that the compiler keeps the work. Built by tests/enclosure/build.sh with
-// TESTS=blueprints/benchstarreach, against a Blueprints build.
+// nneval.cpp) and the float fill that the training rows call (NNInputs::fillRowV14 to fillRowV16, trainingwrite.cpp),
+// at the identity. It prints, for each source and for all the positions: their count, then for each function the mean,
+// the median, the 99th percentile and the most microseconds a position, the mean of the reach over the mean of version
+// 14's packed fill, each fill of versions 15 and 16 over the version's before (means), and the mean and the 99th
+// percentile of their packed fills less the version's before, from each position's least times. Then the reach's values
+// with the far steps (all its stars) and its work units (both players' sum: the mean and the most, of the near steps
+// and of the rest), and a sum of the results, so that the compiler keeps the work. Built by tests/enclosure/build.sh
+// with TESTS=blueprints/benchstarreach, against a Blueprints build.
 
 #include <algorithm>
 #include <chrono>
@@ -70,8 +70,8 @@ vector<double> less(const vector<double>& a, const vector<double>& b) {
 }
 
 // Version `version`'s fills beside the version's before.
-void compare(int version, const vector<double>& packed, const vector<double>& packedBefore, const vector<double>& floats,
-             const vector<double>& floatsBefore) {
+void compare(int version, const vector<double>& packed, const vector<double>& packedBefore,
+             const vector<double>& floats, const vector<double>& floatsBefore) {
   const vector<double> extra = less(packed, packedBefore);
   printf("  version %d / version %d: packed %.3f, floats %.3f (means); packed, less: mean %.2f, p99 %.2f\n",
          version, version - 1, mean(packed) / mean(packedBefore), mean(floats) / mean(floatsBefore), mean(extra),

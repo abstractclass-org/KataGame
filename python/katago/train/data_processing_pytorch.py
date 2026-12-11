@@ -61,8 +61,9 @@ def fit_global_input_nc(globalInputNC: np.ndarray, num_global_features: int) -> 
 # they mark the far ones.
 def fit_binary_input_nchw(binaryInputNCHWPacked: np.ndarray, num_bin_features: int, game) -> np.ndarray:
     fits = {games.area_spatial_inputs(game), games.reach_spatial_inputs(game)} - {0}
+    far_reach = games.far_reach_spatial_inputs(game)
     more = binaryInputNCHWPacked.shape[1] - num_bin_features  # the planes that the rows have and the model does not
-    if abs(more) not in fits and not 0 < more == games.far_reach_spatial_inputs(game):
+    if abs(more) not in fits and (far_reach == 0 or more != far_reach):
         return binaryInputNCHWPacked
     return fit_global_input_nc(binaryInputNCHWPacked, num_bin_features)
 
@@ -279,7 +280,7 @@ def read_npz_training_data(
             if far_reach and binaryInputNCHWPacked.shape[1] == num_bin_features - far_reach:
                 raise ValueError(f"{npz_file}: rows of {binaryInputNCHWPacked.shape[1]} planes, without the planes of far "
                                  f"reach of the inputs version 16 ({num_bin_features}): write them again as version 16 "
-                                 "(the engine repository's games/blueprints/tools/add_reach_planes.py)")
+                                 "(Blueprints: the engine repository's games/blueprints/tools/add_reach_planes.py)")
             policyTargetsNCMove = select_rank_rows(npz["policyTargetsNCMove"])
             globalTargetsNC = pad_global_targets_nc(select_rank_rows(npz["globalTargetsNC"]))
             scoreDistrN = select_rank_rows(npz["scoreDistrN"])

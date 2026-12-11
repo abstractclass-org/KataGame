@@ -2999,8 +2999,8 @@ void NNInputs::fillRowV7(
 //===========================================================================================
 
 //The spatial planes of the inputs versions 8 to 16: V9 has V8's, V10 the game's extended planes too, V11 V10's, V12
-//the game's planes of closed areas too, V13 and V14 V12's, V15 the game's planes of reach too,
-//V16 the game's planes of far reach too.
+//the game's planes of closed areas too, V13 and V14 V12's, V15 the game's planes of reach too, V16 the game's planes of
+//far reach too.
 int NNInputs::gameSpatialFeatures(int inputsVersion) {
   return inputsVersion >= 16 ? NNInputs::NUM_FEATURES_SPATIAL_V16
     : inputsVersion >= 15 ? NNInputs::NUM_FEATURES_SPATIAL_V15
@@ -3008,7 +3008,7 @@ int NNInputs::gameSpatialFeatures(int inputsVersion) {
     : inputsVersion >= 10 ? NNInputs::NUM_FEATURES_SPATIAL_V10 : NNInputs::NUM_FEATURES_SPATIAL_V8;
 }
 
-//The words of a packed row of the inputs versions 8 to 15 (gameSpatialFeatures).
+//The words of a packed row of the inputs versions 8 to 16 (gameSpatialFeatures).
 int NNInputs::gameSpatialWords(int inputsVersion) {
   return inputsVersion >= 16 ? NNInputs::NUM_SPATIAL_WORDS_V16
     : inputsVersion >= 15 ? NNInputs::NUM_SPATIAL_WORDS_V15

@@ -8,8 +8,9 @@
 //     levels that its value passes (k > REACH_LEVELS[i]), the mover's on MY_REACH and the opponent's on THEIR_REACH,
 //     and a star whose value is UNKNOWN or UNAVAILABLE on REACH_UNKNOWN alone;
 //   - the packed row of version 16 holds version 15's in its first planes, the planes of far reach after them and 0
-//     after those, and the same global inputs. Its planes of far reach are the kernel's with the far steps on the image: each
-//     star on the levels that its value passes (k > FAR_REACH_LEVELS[i]) and a star that is NEVER on FAR_NEVER too;
+//     after those, and the same global inputs. Its planes of far reach are the kernel's with the far steps on the
+//     image: each star on the levels that its value passes (k > FAR_REACH_LEVELS[i]) and a star that is NEVER on
+//     FAR_NEVER too;
 //   - the float rows of versions 15 and 16 (the training rows', NCHW and NHWC) hold the packed row's entries at the
 //     identity.
 //

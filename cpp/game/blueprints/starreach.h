@@ -568,11 +568,10 @@ class StarReachKernel {
       gained = added;
     }
     if(farBudget > 0 && left > 0 && unreached == StarReach::BEYOND)
-      farWork = far(stars, diameter + 1, gained, farBudget, dirty);
-    else
-      for(StarReach::Star& s : stars)
-        if(s.k == StarReach::UNKNOWN)
-          s.k = unreached;
+      farWork = far(stars, diameter + 1, gained, farBudget, dirty);  // gives each star its value
+    for(StarReach::Star& s : stars)
+      if(s.k == StarReach::UNKNOWN)
+        s.k = unreached;
     clear(region, dirty);
     clear(touching, dirty);
     clear(blocked, dirty);
