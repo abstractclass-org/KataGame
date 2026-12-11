@@ -728,7 +728,7 @@ void NNEvaluator::fillRowBufs(
 void NNEvaluator::maybeWarmupComputeHandle(ComputeHandle* gpuHandle, int serverThreadIdx) {
   if(gpuHandle == NULL || debugSkipNeuralNet || loadedModel == NULL)
     return;
-  //KataGame fork (abscls-orqq): on CUDA only, as before upstream's dae514b1. The other backends have no set-up that a
+  //KataGame fork (abscls-orqq): on CUDA only, as before upstream's 1a5cca87. The other backends have no set-up that a
   //first pass would do early, and each start of a browser module or of a bot on the CPU would pay for the evaluation.
 #if !defined(USE_CUDA_BACKEND)
   (void)serverThreadIdx;
