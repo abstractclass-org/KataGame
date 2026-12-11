@@ -301,6 +301,11 @@ class Metrics:
         assert pred_logits.shape == (target_class.shape[0], self.ending_classes)
         return global_weight * weight * torch.nn.functional.cross_entropy(pred_logits, target_class, reduction="none")
 
+    # KataGame fork (abscls-0mqp): this loss stays out of the compiled graph, which splits there. In one graph, inductor
+    # (PyTorch 2.14) made one kernel of the score belief's backward that stores over a value which other threads still
+    # load, so the gradient was wrong on the GPU at some places, and others at each call. tests/test_step_waits.py compares
+    # the compiled gradients with the eager ones. Run it on a GPU (-k cuda) after a change of the losses or of PyTorch.
+    @torch.compiler.disable
     def loss_regret_ranking(self, pred_ranking, target_regret, weight, global_weight, group_size: int = 32):
         # Enclosure fork (owner, 2026-10-04): RGSC's ranking loss as the authors' code computes it
         # (minizero/learner/train.py): rows sorted by regret, dealt by stride into groups, each group's loss
@@ -309,8 +314,8 @@ class Metrics:
         # without a regret target take no part. Returned as that mean times the rows taking part, so that, like the
         # other losses (sums over rows, divided by the weight later), it weighs as the authors' mean does.
         # KataGame fork (abscls-0mqp): every shape is fixed, and the count of the rows taking part is a tensor. A shape
-        # or a branch that reads it (nonzero, int(n)) makes the main thread wait for the forward pass on the GPU, and
-        # splits the compiled loss. Fewer than 2 rows give 0, with gradients of 0.
+        # or a branch that reads it (nonzero, int(n)) makes the main thread wait for the forward pass on the GPU. Fewer
+        # than 2 rows give 0, with gradients of 0.
         batch = weight.shape[0]
         taking_part = (weight > 0) & (global_weight > 0)
         n = taking_part.sum()

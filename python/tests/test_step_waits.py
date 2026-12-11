@@ -210,8 +210,8 @@ def test_the_ranking_loss_is_the_authors(ranking_loss, batch):
             assert losses[0] == 0.0 and torch.count_nonzero(gradients[0]) == 0
 
 
-def test_the_compiled_losses_are_one_graph_for_any_count_of_rows_with_a_regret():
-    graphs = []
+def test_the_compiled_losses_keep_their_graphs_for_any_count_of_rows_with_a_regret():
+    graphs, counts = [], []
 
     def backend(graph, example_inputs):
         graphs.append(graph)
@@ -219,7 +219,7 @@ def test_the_compiled_losses_are_one_graph_for_any_count_of_rows_with_a_regret()
 
     model = model_of("blueprints", 15, "regret,intrinsic")
     metrics = Metrics(1, model)
-    compiled = torch.compile(metrics.metrics_dict_batchwise, backend=backend, fullgraph=True, dynamic=False)
+    compiled = torch.compile(metrics.metrics_dict_batchwise, backend=backend, dynamic=False)
     batch = batch_of(model, 4)
     outputs = model.postprocess_output(model(batch["binaryInputNCHW"], batch["globalInputNC"]))
     for with_regret in (4, 1, 0, 3):
@@ -231,7 +231,39 @@ def test_the_compiled_losses_are_one_graph_for_any_count_of_rows_with_a_regret()
         assert got["rgrows_sum"] == with_regret
         torch.testing.assert_close(got["rkloss_sum"], expected["rkloss_sum"])
         torch.testing.assert_close(got["loss_sum"], expected["loss_sum"])
-    assert len(graphs) == 1
+        counts.append(len(graphs))
+    assert counts[0] >= 1 and counts == counts[:1] * 4  # the first call compiles them all
+
+
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="needs a GPU"))])
+def test_the_compiled_losses_have_the_eager_gradients(device):
+    # As the trainer runs them: compiled by inductor, on the outputs as the network gives them, some of them views of one
+    # tensor. Inductor's code for a GPU once gave another gradient of the score belief than the eager loss, with the same
+    # loss: fp16 overflowed, and the trainer halted at its grad-scale floor. The CPU does not show it (abscls-0mqp).
+    model = model_of("blueprints", 15, "regret,intrinsic").to(device)
+    metrics = Metrics(1, model)
+    compiled = torch.compile(metrics.metrics_dict_batchwise, mode="default", dynamic=False)
+    batch = batch_of(model, 64)
+    regret = torch.rand(64, generator=torch.Generator().manual_seed(1)) * 2.0
+    batch = {key: tensor.to(device) for key, tensor in batch.items()}
+    for with_regret in (57, 64, 33, 1, 0):  # one group of the ranking loss, two groups, and no group
+        batch["globalTargetsNC"][:, 70] = regret.to(device)
+        batch["globalTargetsNC"][:, 71] = (torch.arange(64, device=device) < with_regret).float()
+        losses, gradients = [], []
+        for loss in (metrics.metrics_dict_batchwise, compiled):
+            outputs = model.postprocess_output(model(batch["binaryInputNCHW"], batch["globalInputNC"]))
+            leaves = [out for out in torch.utils._pytree.tree_leaves(outputs) if out.requires_grad]
+            for out in leaves:
+                out.retain_grad()
+            losses.append(loss(model, outputs, None, batch, is_training=True, include_model_norms=False, **LOSS_ARGS))
+            losses[-1]["loss_sum"].backward()
+            gradients.append([out.grad for out in leaves])
+        torch.testing.assert_close(losses[1]["loss_sum"], losses[0]["loss_sum"], rtol=1e-4, atol=1e-4)
+        for n, (eager, got) in enumerate(zip(*gradients)):
+            assert (eager is None) == (got is None), (with_regret, n)
+            if eager is not None:
+                assert (got - eager).abs().max() <= 1e-3 * eager.abs().max() + 1e-5, (with_regret, n, tuple(eager.shape))
 
 
 def test_a_batch_ahead_keeps_the_batches_and_the_draws(tmp_path, monkeypatch):
