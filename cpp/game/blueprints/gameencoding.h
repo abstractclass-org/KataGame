@@ -28,6 +28,8 @@
 // - The planes of reach, which the inputs version 15 adds after the planes of closed areas (GameInterface): on each
 //   star of the view, whether the other player needs more than 1, 2, 3 and 6 placements to capture it (starreach.h),
 //   for the mover's stars, then for the opponent's, and a plane of the stars whose reach is not known (write_reach).
+// - The planes of far reach, which the inputs version 16 adds after them: on each star of the mover, then of the
+//   opponent, whether the other player needs more than 9 and 12 placements, and whether no chain of them reaches it.
 // - The hand's canonical order, which the inputs version 13 reads (GameInterface, CanonicalActionMap): the same inputs
 //   as version 12, with each hand's blueprints in an order of their cells (HandOrder) in place of their numbers'. So
 //   are the policy's channels, and of equal blueprints the search lists the lowest-numbered one's actions only.
@@ -339,6 +341,14 @@ struct GameEncoding {
   static constexpr int MY_REACH = THEIR_CLOSED + 1, THEIR_REACH = MY_REACH + NUM_REACH_LEVELS;  // 103, 107
   static constexpr int REACH_UNKNOWN = THEIR_REACH + NUM_REACH_LEVELS;                         // 111
   static constexpr int NUM_REACH_SPATIAL_INPUTS = REACH_UNKNOWN + 1 - MY_REACH;                // 9
+  // The planes of far reach (GameInterface: the inputs version 16), after the planes of reach (write_reach): + i marks
+  // each star of the mover (MY_FAR_REACH) or of the opponent (THEIR_FAR_REACH) that the other player needs more than
+  // FAR_REACH_LEVELS[i] placements to capture, and + FAR_NEVER each star that no chain of them reaches, however long
+  // (StarReach::NEVER), which is on the levels too.
+  static constexpr int NUM_FAR_REACH_LEVELS = 2, FAR_NEVER = NUM_FAR_REACH_LEVELS;
+  static constexpr int FAR_REACH_LEVELS[NUM_FAR_REACH_LEVELS] = {9, StarReach::FAR_CAP};
+  static constexpr int MY_FAR_REACH = REACH_UNKNOWN + 1, THEIR_FAR_REACH = MY_FAR_REACH + FAR_NEVER + 1;  // 112, 115
+  static constexpr int NUM_FAR_REACH_SPATIAL_INPUTS = THEIR_FAR_REACH + FAR_NEVER + 1 - MY_FAR_REACH;     // 6
   // The minimap's bins: 5 x 5 points, 67 x 67 of them around the minimap's middle (|u|, |v| <= MINIMAP_REACH). The
   // points within 127 of the middle are 51 x 51 of them, in the middle. A point beyond MINIMAP_REACH is in the bin at
   // the edge (minimap_bin).
@@ -370,7 +380,7 @@ struct GameEncoding {
     if(options.areas)
       write_closed_areas(p, pixel);
     if(options.reach)
-      write_reach(p, pixel);
+      write_reach(p, pixel, StarReach::BUDGET, options.farReach ? StarReach::FAR_BUDGET : 0);
   }
 
   // A player's blueprint k's slot in the planes: k, or its slot of the hand's order (order, the inputs version 13).
@@ -794,17 +804,23 @@ struct GameEncoding {
   // (the cap's steps do not reach it) and NEVER (the reach stops growing first) on all of them, k = 1 on none. A star
   // whose reach is UNKNOWN (the budget ran out) or UNAVAILABLE (the mover's pick waits for its drop, so its hand lacks
   // the picked cell: the opponent's stars) is marked on REACH_UNKNOWN alone. budget: the kernel's, a test's.
+  // farBudget: the kernel's far steps' (StarReach::FAR_BUDGET) to write the planes of far reach too (MY_FAR_REACH,
+  // THEIR_FAR_REACH), 0 to leave them out. A star whose far budget ran out (StarReach::OVER) is on the levels that the
+  // steps before show, and not on FAR_NEVER. The planes of reach are the same with and without the far steps.
   template<class Set>
-  static void write_reach(const Position& p, Set& set, int64_t budget = StarReach::BUDGET) {
-    static_assert(REACH_LEVELS[NUM_REACH_LEVELS - 1] == StarReach::CAP && StarReach::BEYOND > StarReach::CAP &&
-                  StarReach::NEVER > StarReach::CAP && StarReach::UNKNOWN < 1 && StarReach::UNAVAILABLE < 1,
+  static void write_reach(const Position& p, Set& set, int64_t budget = StarReach::BUDGET, int64_t farBudget = 0) {
+    static_assert(REACH_LEVELS[NUM_REACH_LEVELS - 1] == StarReach::CAP &&
+                  FAR_REACH_LEVELS[NUM_FAR_REACH_LEVELS - 1] == StarReach::FAR_CAP &&
+                  StarReach::BEYOND > StarReach::FAR_CAP && StarReach::NEVER > StarReach::FAR_CAP &&
+                  StarReach::UNKNOWN < 1 && StarReach::UNAVAILABLE < 1,
                   "BEYOND and NEVER pass every level, a value that is not known passes none");
     static thread_local StarReach reach;  // its lists of stars, reused
-    star_reach(p, reach, budget);
+    star_reach(p, reach, budget, farBudget);
     const int mover = GameRules::next_player(p);
     const View view = view_of(p);
     for(int player = 0; player < 2; player++) {
       const int levels = player == mover ? MY_REACH : THEIR_REACH;
+      const int farLevels = player == mover ? MY_FAR_REACH : THEIR_FAR_REACH;
       for(const StarReach::Star& s : reach.stars[player]) {
         int x, y;
         view.view_point(s.x, s.y, x, y);
@@ -812,8 +828,14 @@ struct GameEncoding {
           continue;
         if(s.k == StarReach::UNKNOWN || s.k == StarReach::UNAVAILABLE)
           set(x, y, REACH_UNKNOWN);
-        for(int i = 0; i < NUM_REACH_LEVELS && s.k > REACH_LEVELS[i]; i++)
+        for(int i = 0; i < NUM_REACH_LEVELS && StarReach::more_than(s.k, REACH_LEVELS[i]); i++)
           set(x, y, levels + i);
+        if(farBudget > 0) {
+          for(int i = 0; i < NUM_FAR_REACH_LEVELS && StarReach::more_than(s.k, FAR_REACH_LEVELS[i]); i++)
+            set(x, y, farLevels + i);
+          if(s.k == StarReach::NEVER)
+            set(x, y, farLevels + FAR_NEVER);
+        }
       }
     }
   }

@@ -623,8 +623,9 @@ game's labels in their canonical order (`CanonicalActionMap`, below), and the po
 (`MiscNNInputParams::diversityMember`, 0 by default) and 0 elsewhere. The network's cache folds the member into its
 key (`NNInputs::getHash`), as KataGo folds the playout doubling advantage: member 0 keeps the key of an evaluation
 without a member ("AZdb's members", below). Input version 15 (model version 25) is V14's with the game's planes of
-reach (`NUM_REACH_SPATIAL_INPUTS`, below) after its planes. Self-play writes its rows in V9 unless its config sets
-`inputsVersion` (10 to 15).
+reach (`NUM_REACH_SPATIAL_INPUTS`, below) after its planes. Input version 16 (model version 26) is V15's with the
+game's planes of far reach (`NUM_FAR_REACH_SPATIAL_INPUTS`, below) after its planes. Self-play writes its rows in V9
+unless its config sets `inputsVersion` (10 to 16).
 
 | Member | Meaning | Enclosure |
 |---|---|---|
@@ -673,6 +674,7 @@ pin them), and the front computes each slot of `FRONT_TARGETS` in their `TARGETS
 | `LEGAL_MOVES_IN_ROWS` | True for a game whose training rows hold the moves that the rules make legal in the row's position, a bit for each policy index ("The legal moves in the rows and the policy's masks", below). It is for a game whose policy has many more slots than a position has legal moves: KataGo's floor of the soft policy's target is on every slot of the board, and the sum over many illegal slots can outweigh the visited moves. | False: the rows have no such array (`legalMovesInRows`) | None. Tak gives it: 9,181 slots, 1,148 bytes a row. |
 | `CanonicalActionMap` | A type, for a game whose position holds labels that no rule reads: input version 13 reads the labels in an order that depends only on what they label, so that two positions that differ only in their labels give the same inputs. With `options.canonical`, `spatial_inputs` and `global_inputs` write each label's inputs at its place in that order. `CanonicalActionMap(p)` gives the network's frame of p's actions: `operator()` maps each legal action and pass to its policy index in that order, and `listed(action)` says whether the search lists the action. An action that gives the same position as a listed action, up to the labels, is not listed, and it maps to that action's index: the two are one edge of the search, with one prior. The order must not depend on the symmetries, so the front maps an action through `SymActionMap`, then through this (`NNInputs`' `NetActionMap`), and the network's evaluation lists the listed actions only. The training rows of V13 write the policy targets at these indices, the next move's in the next position's frame. The trainer reads that target with the row's inputs, so wherever it weighs that target (the game's `mask_targets`), the next position's order of the next mover's labels must be the row's. The rules keep every action legal. | None: every action listed at its own index, and V13 is V12 (`CanonicalActions`) | Each hand in the order of its blueprints' cells: more cells first, then more stars, then more walls, then the lesser shape up to the hex grid's 12 symmetries, then the lowest number of the blueprint's equal blueprints, then the blueprint with the pick, then the lower number. Of equal blueprints, the lowest-numbered one's actions are listed (the engine repository's `games/blueprints/README.md`, "The network"). |
 | `NUM_REACH_SPATIAL_INPUTS` | The game's planes of reach, which input version 15 adds to version 14's: how far each player's pieces are from a capture by the other player, a graded measure that depends on cells beyond the convolutions' reach. With `options.reach`, `spatial_inputs` also sets the planes after its planes of closed areas, and the front puts them after V14's planes. They are points of the board: the symmetries move them as pixels. | 0: V15 is V14 (`reachSpatialInputs`) | 9: on each star of the view, whether the other player needs more than 1, 2, 3 and 6 placements to capture it (`game/blueprints/starreach.h`), the mover's stars, then the opponent's, and the stars whose reach is not known (the engine repository's `games/blueprints/README.md`, "The network"). |
+| `NUM_FAR_REACH_SPATIAL_INPUTS` | The game's planes of far reach, which input version 16 adds to version 15's: the same measure past the last level of the planes of reach. With `options.farReach` (and `options.reach`), `spatial_inputs` also sets the planes after its planes of reach, and the front puts them after V15's planes. They are points of the board: the symmetries move them as pixels. A game with them has planes of reach. | 0: V16 is V15 (`farReachSpatialInputs`) | 6: on each star of the view, whether the other player needs more than 9 and 12 placements to capture it, and whether no chain of its placements reaches it, however long, the mover's stars, then the opponent's (the engine repository's `games/blueprints/README.md`, "The network"). |
 | `Diversity` | A type, for AZdb's reward ("AZdb's members", below): the statistics of a position, φ before its normalization. `NUM_STATISTICS` counts them, `statistics(p, player, out)` writes them from the player's side for the position after a move of that player, `MOVES` is each player's moves in a game (the reward's divisor), and `Normalizer`, built from each statistic's mean and standard deviation, gives the normalized statistics (`z(x, out)`), moves its running estimates by one finished side (`update(x, positions)`) and gives them (`mean(i)`, `sd(i)`) for self-play's league. | None: 0 statistics, 1 move, and every reward is 0 (`diversityStatistics`, `diversityMoves`, `diversityStatisticsOf`, `DiversityNormalizer`) | Its 57 statistics, standardized with a floor of 0.1 on the standard deviation, clipped to [-3, 3] and weighted by group (`game/blueprints/diversity.h`), and 60 moves. Tak's 24 statistics and 28 moves (`game/tak/diversity.h`). |
 
 `InputOptions` holds what the front gives the input members:
@@ -687,6 +689,7 @@ pin them), and the front computes each slot of `FRONT_TARGETS` in their `TARGETS
 | `areas` | True: the game's planes of closed areas too (input version 12). |
 | `canonical` | True: the game's labels in their canonical order (`CanonicalActionMap`, input version 13). |
 | `reach` | True: the game's planes of reach too (input version 15). |
+| `farReach` | True, with `reach`: the game's planes of far reach too (input version 16). |
 
 **AZdb's members** (Zahavy et al., arXiv 2308.09175, and the engine repository's
 `games/blueprints/docs/research/diversity-players.md`): a team of 5 policies in one network, which reads the member as
@@ -970,11 +973,11 @@ another board: the model file's policy has other channels, and the message names
 The trainer reads a game's facts from the game's module, `python/katago/train/games/<game>.py`, which mirrors the
 encoding part. `python/katago/train/games/__init__.py` lists the members, and `games.get(name)` refuses a module that
 lacks one. A model config names its game (`"game"`, Enclosure's without it), and `modelconfigs.get_game(config)` gives
-its module. The config's `"inputs_version"` (8 without it, 9 to 15) gives the game's global inputs, V9 adds KataGo's
+its module. The config's `"inputs_version"` (8 without it, 9 to 16) gives the game's global inputs, V9 adds KataGo's
 two playout inputs, V10 the game's extended inputs, V11 its turn inputs, V12 its planes of closed areas, V13 the
-canonical order of its labels, V14 AZdb's latent after V13's global inputs, and V15 its planes of reach. The config's
-`"intrinsic_head"` gives the model AZdb's intrinsic value head, whose loss is the squared error on the rows' C80-83,
-weighted as the value's loss.
+canonical order of its labels, V14 AZdb's latent after V13's global inputs, V15 its planes of reach, and V16 its planes
+of far reach. The config's `"intrinsic_head"` gives the model AZdb's intrinsic value head, whose loss is the squared
+error on the rows' C80-83, weighted as the value's loss.
 `train.py -inputs-version 9` gives a new model V9's inputs (Connect-4's run). A checkpoint keeps its version.
 `python/add_extended_inputs.py CHECKPOINT OUT -inputs-version 10` gives a checkpoint of V9 the extended inputs as zero
 input channels of the first convolution and zero columns of `linear_global`, in the model, the SWA model and the
@@ -1002,8 +1005,12 @@ hold no member's latent. `python/add_extended_inputs.py CHECKPOINT OUT -inputs-v
 the planes of reach as zero input channels of the first convolution, as for V12. Rows of V14 and V15 have the same
 global inputs, and the reader fits a row's planes to its model, as for V11 and V12. The shuffle does not merge files of
 V14 and V15: their pair is not on `PLANE_PADS`, because no run needs it (Blueprints' bpj5 wrote its window's rows again
-as V15 at its switch). A model of V15 refuses the rows before V14, which hold no latent. For a new `SCORE_SCALE`,
-`-old-score-scale S`, run with the new code, multiplies by S over the new `SCORE_SCALE` the outputs that
+as V15 at its switch). A model of V15 refuses the rows before V14, which hold no latent. `-inputs-version 16` gives a
+checkpoint of V15 the planes of far reach in the same way. A row of V15 with those planes at 0 would say that no piece
+is far, so a model of V16 refuses the rows of V15, and the shuffle does not merge files of V15 and V16. A run switches
+with its window's rows written again as V16 (Blueprints: the engine repository's
+`games/blueprints/tools/add_reach_planes.py`). A model of V15 reads the rows of V16 without the planes. For a new
+`SCORE_SCALE`, `-old-score-scale S`, run with the new code, multiplies by S over the new `SCORE_SCALE` the outputs that
 a plain multiplier puts in points: the score mean, the lead and the TD scores. These outputs keep their values in
 points. Training moves the score's standard deviation and the score belief.
 
@@ -1023,6 +1030,7 @@ points. Training moves the score's standard deviation and the score belief.
 | `NUM_TURN_GLOBAL_INPUTS`, `NUM_HISTORY_TURNS` (optional) | As in C++, and the turns that V11's history planes and turn inputs show, newest first: each turn has `NUM_HISTORY_PLANES` // `NUM_HISTORY_TURNS` planes and `NUM_TURN_GLOBAL_INPUTS` // `NUM_HISTORY_TURNS` turn inputs. The turn inputs name no point. In V11's rows the history dropout draws once for each turn, as KataGo draws once for each history move, and clears the turn's planes and turn inputs together, as KataGo's pass inputs go with their moves. A game with turn inputs gives `NUM_HISTORY_TURNS`, which divides both counts (`games.get` checks it). Blueprints: 4 turns, each 2 planes and 2 turn inputs. | None: 0 (`games.turn_global_inputs`) | None |
 | `NUM_AREA_SPATIAL_INPUTS` (optional) | As in C++. The planes are points of the board, so `apply_symmetry_inputs` moves them as pixels. Blueprints: 2. | None: 0 (`games.area_spatial_inputs`) | None |
 | `NUM_REACH_SPATIAL_INPUTS` (optional) | As in C++. The planes are points of the board, so `apply_symmetry_inputs` moves them as pixels. Blueprints: 9. | None: 0 (`games.reach_spatial_inputs`) | None |
+| `NUM_FAR_REACH_SPATIAL_INPUTS` (optional) | As in C++. The planes are points of the board, so `apply_symmetry_inputs` moves them as pixels. Blueprints: 6. | None: 0 (`games.far_reach_spatial_inputs`) | None |
 | `CANONICAL_LABELS` (optional) | True for a game with a canonical order of its labels (C++ `CanonicalActionMap`), which V13's rows hold. The order does not depend on the symmetries, so the augmentation maps V13's rows as V12's. Blueprints: True. | None: False, V13 is V12 (`games.canonical_labels`) | None |
 | `DRAWS_AS_NO_RESULT` (optional) | As in C++. The trainer trains the three value outputs in every game, and does not read it. `enclosure_nn_check.py` and `nn_rows_check.py` do: the evaluator keeps the third output. | None: False (`games.draws_as_no_result`) | None |
 | `ENDING_CLASSES` (optional) | As in C++: the trainer then weighs the targets of one ending apart from C27, and a model can have the ending head ("The targets of one ending"). | None: 0 (`games.ending_classes`) | None |

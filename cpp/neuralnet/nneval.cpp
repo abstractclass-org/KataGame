@@ -647,13 +647,13 @@ void NNEvaluator::fillRowBufs(
   int symmetry
 ) const {
   const int rowSpatialLen = NNModelVersion::getNumSpatialFeatures(modelVersion) * nnXLen * nnYLen;
-  //Enclosure fork (owner, 2026-10-06): symmetry, the image's row written from board, for V8 to V15 only. KataGame
-  //fork: V8 to V15 are the game's inputs (NNInputs::NUM_FEATURES_SPATIAL_V8, V10 with its extended inputs, V11 with
+  //Enclosure fork (owner, 2026-10-06): symmetry, the image's row written from board, for V8 to V16 only. KataGame
+  //fork: V8 to V16 are the game's inputs (NNInputs::NUM_FEATURES_SPATIAL_V8, V10 with its extended inputs, V11 with
   //its turns too, V12 with its planes of closed areas too, V13 with its labels in their canonical order, V14 with
-  //AZdb's latent too, V15 with its planes of reach too).
-  const bool gameInputs = inputsVersion >= 8 && inputsVersion <= 15;
+  //AZdb's latent too, V15 with its planes of reach too, V16 with its planes of far reach too).
+  const bool gameInputs = inputsVersion >= 8 && inputsVersion <= 16;
   testAssert(symmetry == 0 || gameInputs);
-  //V8 to V15 rows are packed (NNResultBuf::rowSpatialBits); the float row is sized only for the other versions.
+  //V8 to V16 rows are packed (NNResultBuf::rowSpatialBits); the float row is sized only for the other versions.
   if(!gameInputs && buf.rowSpatialBuf.size() < rowSpatialLen)
     buf.rowSpatialBuf.resize(rowSpatialLen);
   const int rowGlobalLen = NNModelVersion::getNumGlobalFeatures(modelVersion);
@@ -663,7 +663,7 @@ void NNEvaluator::fillRowBufs(
   if(buf.rowMetaBuf.size() < rowMetaLen)
     buf.rowMetaBuf.resize(rowMetaLen);
 
-  static_assert(NNModelVersion::latestInputsVersionImplemented == 15, "");
+  static_assert(NNModelVersion::latestInputsVersionImplemented == 16, "");
   //Enclosure fork (owner, 2026-10-06): V8 rows packed, one bit per entry (NNResultBuf::rowSpatialBits). This replaces
   //the float row cleared by its last entries (2026-10-05): the packed row is 9.7 KB, cleared whole. V9 rows are V8's
   //with two more global inputs (2026-10-13), V10 rows V9's with the game's extended inputs (2026-10-26), V11 rows
@@ -677,7 +677,9 @@ void NNEvaluator::fillRowBufs(
     const size_t words = NNInputs::gameSpatialWords(inputsVersion);
     if(buf.rowSpatialBits.size() < words)
       buf.rowSpatialBits.resize(words);
-    if(inputsVersion == 15)
+    if(inputsVersion == 16)
+      NNInputs::fillRowV16Packed(board, history, nextPlayer, nnInputParams, nnXLen, nnYLen, inputsUseNHWC, buf.rowSpatialBits.data(), buf.rowGlobalBuf.data(), symmetry);
+    else if(inputsVersion == 15)
       NNInputs::fillRowV15Packed(board, history, nextPlayer, nnInputParams, nnXLen, nnYLen, inputsUseNHWC, buf.rowSpatialBits.data(), buf.rowGlobalBuf.data(), symmetry);
     else if(inputsVersion == 14)
       NNInputs::fillRowV14Packed(board, history, nextPlayer, nnInputParams, nnXLen, nnYLen, inputsUseNHWC, buf.rowSpatialBits.data(), buf.rowGlobalBuf.data(), symmetry);

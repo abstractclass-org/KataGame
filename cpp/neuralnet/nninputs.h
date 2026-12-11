@@ -189,6 +189,12 @@ namespace NNInputs {
   //game without them has V15 equal to its V14. Model version 25.
   const int NUM_FEATURES_SPATIAL_V15 = NUM_FEATURES_SPATIAL_V14 + GameInterface::reachSpatialInputs<GameEncoding>();
   const int NUM_FEATURES_GLOBAL_V15 = NUM_FEATURES_GLOBAL_V14;
+  //KataGame fork (2026-12-11): V16, V15 with the game's planes of far reach (InputOptions::farReach, GameInterface:
+  //NUM_FAR_REACH_SPATIAL_INPUTS) after V15's planes. Blueprints: for each star of the mover and of the opponent,
+  //whether the other player needs more than 9 and 12 placements to capture it, and whether none of its chains reaches
+  //it. A game without them has V16 equal to its V15. Model version 26.
+  const int NUM_FEATURES_SPATIAL_V16 = NUM_FEATURES_SPATIAL_V15 + GameInterface::farReachSpatialInputs<GameEncoding>();
+  const int NUM_FEATURES_GLOBAL_V16 = NUM_FEATURES_GLOBAL_V15;
 
   Hash128 getHash(
     const Board& board, const BoardHistory& boardHistory, Player nextPlayer,
@@ -325,7 +331,21 @@ namespace NNInputs {
     const MiscNNInputParams& nnInputParams, int nnXLen, int nnYLen, bool useNHWC, uint32_t* rowBits, float* rowGlobal,
     int symmetry = 0
   );
-  //The planes of the inputs versions 8 to 15 (NUM_FEATURES_SPATIAL_V8, V10, V12 or V15) and the words of a packed row.
+  //V16: the rows of NUM_FEATURES_SPATIAL_V16 planes (NUM_SPATIAL_WORDS_V16 words packed), with rowGlobal holding
+  //NUM_FEATURES_GLOBAL_V16 values (V14's).
+  const int NUM_SPATIAL_ELTS_V16 = NUM_FEATURES_SPATIAL_V16 * NNPos::MAX_BOARD_AREA;
+  const int NUM_SPATIAL_WORDS_V16 = (NUM_SPATIAL_ELTS_V16 + 31) / 32;
+  void fillRowV16(
+    const Board& board, const BoardHistory& boardHistory, Player nextPlayer,
+    const MiscNNInputParams& nnInputParams, int nnXLen, int nnYLen, bool useNHWC, float* rowBin, float* rowGlobal,
+    std::vector<int>* setEntries = NULL
+  );
+  void fillRowV16Packed(
+    const Board& board, const BoardHistory& boardHistory, Player nextPlayer,
+    const MiscNNInputParams& nnInputParams, int nnXLen, int nnYLen, bool useNHWC, uint32_t* rowBits, float* rowGlobal,
+    int symmetry = 0
+  );
+  //The planes of the inputs versions 8 to 16 (NUM_FEATURES_SPATIAL_V8, V10, V12, V15 or V16) and a packed row's words.
   int gameSpatialFeatures(int inputsVersion);
   int gameSpatialWords(int inputsVersion);
   //The packed row's first n entries as floats (0 or 1) into out.

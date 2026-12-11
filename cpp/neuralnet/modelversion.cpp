@@ -36,6 +36,8 @@
 //may hold hybrid3's patch block (desc.h, PatchTransformerBlockDesc), which an older binary cannot read.
 //KataGame fork (2026-11-03, the engine repository's abscls-gml5.4): 25 = version 24's format with the V15 inputs: V14
 //and the game's planes of reach.
+//KataGame fork (2026-12-11, the engine repository's abscls-gml5.8): 26 = version 25's format with the V16 inputs: V15
+//and the game's planes of far reach.
 
 static void fail(int modelVersion) {
   throw StringError("NNModelVersion: Model version not currently implemented or supported: " + Global::intToString(modelVersion));
@@ -43,8 +45,8 @@ static void fail(int modelVersion) {
 
 static_assert(NNModelVersion::oldestModelVersionImplemented == 8, "");
 static_assert(NNModelVersion::oldestInputsVersionImplemented == 8, "");
-static_assert(NNModelVersion::latestModelVersionImplemented == 25, "");
-static_assert(NNModelVersion::latestInputsVersionImplemented == 15, "");
+static_assert(NNModelVersion::latestModelVersionImplemented == 26, "");
+static_assert(NNModelVersion::latestInputsVersionImplemented == 16, "");
 
 int NNModelVersion::getInputsVersion(int modelVersion) {
   if(modelVersion >= 8 && modelVersion <= 17)
@@ -63,6 +65,8 @@ int NNModelVersion::getInputsVersion(int modelVersion) {
     return 14;
   if(modelVersion == 25)
     return 15;
+  if(modelVersion == 26)
+    return 16;
 
   fail(modelVersion);
   return -1;
@@ -85,6 +89,8 @@ int NNModelVersion::getNumSpatialFeatures(int modelVersion) {
     return NNInputs::NUM_FEATURES_SPATIAL_V14;
   if(modelVersion == 25)
     return NNInputs::NUM_FEATURES_SPATIAL_V15;
+  if(modelVersion == 26)
+    return NNInputs::NUM_FEATURES_SPATIAL_V16;
 
   fail(modelVersion);
   return -1;
@@ -107,6 +113,8 @@ int NNModelVersion::getNumGlobalFeatures(int modelVersion) {
     return NNInputs::NUM_FEATURES_GLOBAL_V14;
   if(modelVersion == 25)
     return NNInputs::NUM_FEATURES_GLOBAL_V15;
+  if(modelVersion == 26)
+    return NNInputs::NUM_FEATURES_GLOBAL_V16;
 
   fail(modelVersion);
   return -1;

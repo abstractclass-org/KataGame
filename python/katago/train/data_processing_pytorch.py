@@ -54,10 +54,15 @@ def fit_global_input_nc(globalInputNC: np.ndarray, num_global_features: int) -> 
 # KataGame fork (2026-11-03): the rows of the inputs version 15 are version 14's with the game's planes of reach
 # after them (games.reach_spatial_inputs), which fit in the same way: a model of version 15 reads a row of version 14
 # with those planes at 0, and a model of version 14 reads the first planes of a row of version 15. A model of version
-# 15 refuses the rows of the versions before 14 for their global inputs (read_npz_training_data).
+# 15 refuses the rows of the versions before 14 for their global inputs (read_npz_training_data). KataGame fork
+# (2026-12-11): the rows of the inputs version 16 are version 15's with the game's planes of far reach after them
+# (games.far_reach_spatial_inputs). A model of version 15 reads the first planes of a row of version 16. A model of
+# version 16 refuses the rows of version 15: those planes at 0 would say that no piece is far, beside the rows where
+# they mark the far ones.
 def fit_binary_input_nchw(binaryInputNCHWPacked: np.ndarray, num_bin_features: int, game) -> np.ndarray:
     fits = {games.area_spatial_inputs(game), games.reach_spatial_inputs(game)} - {0}
-    if abs(binaryInputNCHWPacked.shape[1] - num_bin_features) not in fits:
+    more = binaryInputNCHWPacked.shape[1] - num_bin_features  # the planes that the rows have and the model does not
+    if abs(more) not in fits and not 0 < more == games.far_reach_spatial_inputs(game):
         return binaryInputNCHWPacked
     return fit_global_input_nc(binaryInputNCHWPacked, num_bin_features)
 
@@ -268,6 +273,13 @@ def read_npz_training_data(
                 raise ValueError(f"{npz_file}: rows of {globalInputNC.shape[1]} global inputs, without the latent of "
                                  f"the inputs version 14 ({num_global_features})")
             globalInputNC = fit_global_input_nc(globalInputNC, num_global_features)
+            # KataGame fork (2026-12-11): nor does a model of the inputs version 16 read the rows of version 15
+            # (fit_binary_input_nchw).
+            far_reach = games.far_reach_spatial_inputs(game) if inputs_version >= 16 else 0
+            if far_reach and binaryInputNCHWPacked.shape[1] == num_bin_features - far_reach:
+                raise ValueError(f"{npz_file}: rows of {binaryInputNCHWPacked.shape[1]} planes, without the planes of far "
+                                 f"reach of the inputs version 16 ({num_bin_features}): write them again as version 16 "
+                                 "(the engine repository's games/blueprints/tools/add_reach_planes.py)")
             policyTargetsNCMove = select_rank_rows(npz["policyTargetsNCMove"])
             globalTargetsNC = pad_global_targets_nc(select_rank_rows(npz["globalTargetsNC"]))
             scoreDistrN = select_rank_rows(npz["scoreDistrN"])

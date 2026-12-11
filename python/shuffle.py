@@ -225,8 +225,11 @@ PLANE_PADS = {
 # (abscls-l4qm): files of other counts of planes merge only for a pair of PLANE_PADS, and every other mix is refused.
 # The refusal names each kind's counts (planes, global inputs) and the first of `files` (each array's file) of that
 # kind. Blueprints' inputs versions 14 and 15 (104 and 113 planes, 57 global inputs) have no pair: no run merges them
-# (bpj5 wrote its window's rows again as version 15 at its switch, and leaves out its files of version 14). Files of
-# one count of planes merge as before, whatever their global inputs. Call it before the global inputs merge.
+# (bpj5 wrote its window's rows again as version 15 at its switch, and leaves out its files of version 14). Nor have
+# versions 15 and 16 (113 and 119 planes): a row of version 15 with the planes of far reach at 0 would say that no star
+# is far. A window of version 15 switches by its rows written again as version 16 (the engine repository's
+# games/blueprints/tools/add_reach_planes.py). Files of one count of planes merge as before, whatever their global
+# inputs. Call it before the global inputs merge.
 def pad_planes_to_widest(
     binaryInputNCHWPackedList: list[np.ndarray], globalInputNCList: list[np.ndarray], files: Sequence[str]
 ) -> None:

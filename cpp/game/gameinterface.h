@@ -373,6 +373,14 @@
  *                           whether the other player needs more than 1, 2, 3 and 6 placements to capture it
  *                           (game/blueprints/starreach.h), and the stars whose reach is not known. Default: 0, and V15
  *                           is V14 (reachSpatialInputs).
+ *   NUM_FAR_REACH_SPATIAL_INPUTS
+ *                           int: the game's planes of far reach, which the inputs version 16 adds to version 15's
+ *                           (NNInputs V16, model version 26): the same measure past the last level of the planes of
+ *                           reach. With options.farReach (and options.reach), spatial_inputs also sets the planes after
+ *                           its planes of reach, and the front puts them after V15's planes. They move as pixels under
+ *                           the symmetries. Blueprints: for each star of the mover and of the opponent, whether the
+ *                           other player needs more than 9 and 12 placements to capture it, and whether no chain of
+ *                           placements reaches it. Default: 0, and V16 is V15 (farReachSpatialInputs).
  */
 
 #include <algorithm>
@@ -400,6 +408,8 @@ struct InputOptions {
   //True: the game's labels in their canonical order (CanonicalActionMap), the inputs version 13.
   bool canonical = false;
   bool reach = false;  //True: the game's planes of reach too (NUM_REACH_SPATIAL_INPUTS), the inputs version 15.
+  //True, with reach: the game's planes of far reach too (NUM_FAR_REACH_SPATIAL_INPUTS), the inputs version 16.
+  bool farReach = false;
 };
 
 //The end of a game, as the rules give it under the rules' komi (the rules part's game_end).
@@ -976,6 +986,7 @@ namespace encoding {
   GAMEINTERFACE_DETECT(HasTurnGlobalInputs, int, std::integral_constant<int, G::NUM_TURN_GLOBAL_INPUTS>::value)
   GAMEINTERFACE_DETECT(HasAreaSpatialInputs, int, std::integral_constant<int, G::NUM_AREA_SPATIAL_INPUTS>::value)
   GAMEINTERFACE_DETECT(HasReachSpatialInputs, int, std::integral_constant<int, G::NUM_REACH_SPATIAL_INPUTS>::value)
+  GAMEINTERFACE_DETECT(HasFarReachSpatialInputs, int, std::integral_constant<int, G::NUM_FAR_REACH_SPATIAL_INPUTS>::value)
   GAMEINTERFACE_DETECT(HasDrawsAsNoResult, bool, std::integral_constant<bool, G::DRAWS_AS_NO_RESULT>::value)
   GAMEINTERFACE_DETECT(HasEndingClasses, int, std::integral_constant<int, G::ENDING_CLASSES>::value)
   GAMEINTERFACE_DETECT(HasEndingClass, int, G::ending_class(std::declval<const GameEnd&>(), 0))
@@ -1027,6 +1038,13 @@ template<class E> constexpr int areaSpatialInputs() {
 template<class E> constexpr int reachSpatialInputs() {
   if constexpr(encoding::HasReachSpatialInputs<E>::value)
     return E::NUM_REACH_SPATIAL_INPUTS;
+  else
+    return 0;
+}
+//The game's planes of far reach (NUM_FAR_REACH_SPATIAL_INPUTS): the game's, else none.
+template<class E> constexpr int farReachSpatialInputs() {
+  if constexpr(encoding::HasFarReachSpatialInputs<E>::value)
+    return E::NUM_FAR_REACH_SPATIAL_INPUTS;
   else
     return 0;
 }
@@ -1224,6 +1242,9 @@ template<class E> constexpr bool checkEncoding() {
                   "kinds the classes read");
   static_assert(areaSpatialInputs<E>() >= 0, "game interface, encoding part: the planes of closed areas are 0 or more");
   static_assert(reachSpatialInputs<E>() >= 0, "game interface, encoding part: the planes of reach are 0 or more");
+  static_assert(farReachSpatialInputs<E>() >= 0, "game interface, encoding part: the planes of far reach are 0 or more");
+  static_assert(farReachSpatialInputs<E>() == 0 || reachSpatialInputs<E>() > 0,
+                "game interface, encoding part: the planes of far reach follow the planes of reach");
   return true;
 }
 

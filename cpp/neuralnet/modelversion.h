@@ -4,10 +4,10 @@
 // Model versions
 namespace NNModelVersion {
 
-  constexpr int latestModelVersionImplemented = 25;
+  constexpr int latestModelVersionImplemented = 26;
   //Enclosure fork: every model version reads the game's inputs (V8, V9 in version 18, V10 in 19, V11 in 20, V12 in
-  //21, V13 in 22, V14 in 23 and 24, V15 in 25); Go's V3-V7 are not used.
-  constexpr int latestInputsVersionImplemented = 15;
+  //21, V13 in 22, V14 in 23 and 24, V15 in 25, V16 in 26); Go's V3-V7 are not used.
+  constexpr int latestInputsVersionImplemented = 16;
   //Self-play writes its training rows in this version's inputs (selfplay.cpp), whatever its network reads.
   constexpr int defaultModelVersion = 18;
 

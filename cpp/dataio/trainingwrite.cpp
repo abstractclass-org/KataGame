@@ -611,8 +611,8 @@ void TrainingWriteBuffers::addRow(
   int diversityMember,
   const Board* nextFrame
 ) {
-  static_assert(NNModelVersion::latestInputsVersionImplemented == 15, "");
-  if(inputsVersion < 3 || inputsVersion > 15)
+  static_assert(NNModelVersion::latestInputsVersionImplemented == 16, "");
+  if(inputsVersion < 3 || inputsVersion > 16)
     throw StringError("Training write buffers: Does not support input version: " + Global::intToString(inputsVersion));
 
   int posArea = dataXLen*dataYLen;
@@ -636,8 +636,13 @@ void TrainingWriteBuffers::addRow(
     bool inputsUseNHWC = false;
     float* rowBin = binaryInputNCHWUnpacked;
     float* rowGlobal = globalInputNC.data + curRows * numGlobalChannels;
-    static_assert(NNModelVersion::latestInputsVersionImplemented == 15, "");
-    if(inputsVersion == 15) {
+    static_assert(NNModelVersion::latestInputsVersionImplemented == 16, "");
+    if(inputsVersion == 16) {
+      testAssert(NNInputs::NUM_FEATURES_SPATIAL_V16 == numBinaryChannels);
+      testAssert(NNInputs::NUM_FEATURES_GLOBAL_V16 == numGlobalChannels);
+      NNInputs::fillRowV16(board, hist, nextPlayer, nnInputParams, dataXLen, dataYLen, inputsUseNHWC, rowBin, rowGlobal);
+    }
+    else if(inputsVersion == 15) {
       testAssert(NNInputs::NUM_FEATURES_SPATIAL_V15 == numBinaryChannels);
       testAssert(NNInputs::NUM_FEATURES_GLOBAL_V15 == numGlobalChannels);
       NNInputs::fillRowV15(board, hist, nextPlayer, nnInputParams, dataXLen, dataYLen, inputsUseNHWC, rowBin, rowGlobal);
@@ -1277,8 +1282,12 @@ TrainingDataWriter::TrainingDataWriter(const string& outDir, ostream* dbgOut, in
   int numGlobalChannels;
   //Note that this inputsVersion is for data writing, it might be different than the inputsVersion used
   //to feed into a model during selfplay
-  static_assert(NNModelVersion::latestInputsVersionImplemented == 15, "");
-  if(inputsVersion == 15) {
+  static_assert(NNModelVersion::latestInputsVersionImplemented == 16, "");
+  if(inputsVersion == 16) {
+    numBinaryChannels = NNInputs::NUM_FEATURES_SPATIAL_V16;
+    numGlobalChannels = NNInputs::NUM_FEATURES_GLOBAL_V16;
+  }
+  else if(inputsVersion == 15) {
     numBinaryChannels = NNInputs::NUM_FEATURES_SPATIAL_V15;
     numGlobalChannels = NNInputs::NUM_FEATURES_GLOBAL_V15;
   }

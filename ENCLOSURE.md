@@ -205,6 +205,8 @@ Input version **V8** (`NNInputs::fillRowV8`) is the input of the Enclosure netwo
   "AZdb's members"). Enclosure gives no statistics of a position (`Diversity`), so every member's reward is 0 there.
 - **V15** (model version 25, 2026-11-03) adds a game's planes of reach to V14's (GAMES.md,
   `NUM_REACH_SPATIAL_INPUTS`). Enclosure has none, so its V15 is its V14.
+- **V16** (model version 26, 2026-12-11) adds a game's planes of far reach to V15's (GAMES.md,
+  `NUM_FAR_REACH_SPATIAL_INPUTS`). Enclosure has none, so its V16 is its V15.
 - **Absolute colours,** as in the Enclosure network: plane k is Blue's for k = 0. The player to move is a global
   input. (KataGo's Go inputs are relative to the mover. The choice was "our feature planes, as KataGo uses its Go
   features".)
