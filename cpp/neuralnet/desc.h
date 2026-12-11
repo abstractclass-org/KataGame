@@ -652,6 +652,11 @@ struct ModelDesc {
   //territory input features) to exclude empty points adjacent to chains in atari, per rules version 3.
   bool preferExcludeTerritoryAdjacentToAtari;
 
+  //KataGame fork (abscls-shfz.51): the file's mark that its network trained on lead targets, model option G
+  //(export_model_pytorch.py -lead-trained). False means that the file does not say, never that the lead is untrained:
+  //each Enclosure network has a trained lead, and its file holds 0. Only Tak's protocol reads the mark.
+  bool modelMarksLeadTrained;
+
   ModelPostProcessParams postProcessParams;
 
   TrunkDesc trunk;

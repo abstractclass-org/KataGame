@@ -174,6 +174,9 @@ class NNEvaluator {
   //the backend computes it too (NNOutput::hasEnding). The protocol reports the road chances only then.
   bool hasEndingHead() const { return modelHasEnding; }
   bool computesEndingHead() const { return modelHasEnding && NeuralNet::computesEndingHead(computeContext); }
+  //KataGame fork (abscls-shfz.51): whether the model's file marks its lead as trained (ModelDesc::modelMarksLeadTrained).
+  //False: the file does not say. Only Tak's protocol reads it, and no shared code hides a lead because of it.
+  bool modelMarksLeadTrained() const { return modelMarksLead; }
   // The build-time max batch size: backend buffers are allocated for this many rows, and
   // fixed-shape backends (NeuralNet::BatchPolicy::FixedShape) pad every inference up to exactly
   // this many rows, so it is also the one input shape their sessions get compiled for.
@@ -366,6 +369,7 @@ class NNEvaluator {
   bool modelHasRegret;
   bool modelHasIntrinsic;
   bool modelHasEnding;
+  bool modelMarksLead;
 
   ModelPostProcessParams postProcessParams;
 

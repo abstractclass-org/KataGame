@@ -236,6 +236,7 @@ parser.add_argument('-float16', help='Enclosure fork: write every weight block i
 parser.add_argument('-prune-ffn-scratch-factor', help='With -prune-dead-ffn-channels, the sum of the distinct FFN widths in use may be at most this multiple of the original width. Inference backends keep scratch memory for each distinct width, so this bounds the growth of that memory (default 2.0)', type=float, default=2.0, required=False)
 parser.add_argument('-regret-heads', type=int, choices=[0, 2, 4], help='Enclosure fork: write only the first N of the model\'s RGSC heads (0: none; 2: the regret value and ranking; 4: those and the swing value and ranking). Only self-play\'s restarts read them, so a network for play can leave them out (the Constellation bot\'s file size limit, games/enclosure/wasm). Default: all that the model has.', required=False)
 parser.add_argument('-ending-head', help='KataGame fork (abscls-shfz.49): write the ending head (model_pytorch.ValueHead.linear_ending, the road chances of Tak\'s analysis) after the intrinsic head, with the value head\'s third option 1 (ValueHeadDesc::endingVersion). A binary from before refuses the file. Default: leave it out, and write the file as before', action="store_true", required=False)
+parser.add_argument('-lead-trained', help='KataGame fork (abscls-shfz.51): mark the file as a network that trained on lead targets, the header\'s model option G (ModelDesc::modelMarksLeadTrained), which Tak\'s protocol needs to give a lead. Refused for a checkpoint whose running metrics hold no lead loss. A binary from before refuses the file. Default: write 0, "the file does not say", as before', action="store_true", required=False)
 args = vars(parser.parse_args())
 
 
@@ -412,6 +413,16 @@ def main(args):
     if version < 15 and option_h != "0":
         raise Exception(f"model version {version} has no option H, so its file cannot name the game {game_name}")
 
+    # KataGame fork (abscls-shfz.51): the mark of a trained lead, in the header's model option G (below). The lead's loss
+    # is weighed by each row's lead weight, so its running sum is 0 without lead targets. A sum above 0 shows that the
+    # trainer had some, not that they were enough: the release that passes the flag answers for that.
+    if args["lead_trained"]:
+        if version < 15:
+            raise Exception(f"model version {version} has no option G, so its file cannot mark the lead as trained")
+        lead_loss = other_state_dict.get("running_metrics", {}).get("sums", {}).get("leadloss_sum", 0.0)
+        if not lead_loss > 0:
+            raise Exception(f"-lead-trained: the checkpoint's running lead loss is {lead_loss}, so it has trained on no lead targets")
+
     writeln(model_name)
     writeln(version)
     writeln(modelconfigs.get_num_bin_input_features(model_config))
@@ -458,7 +469,8 @@ def main(args):
         writeln(0)
         writeln(0)
         writeln(0)
-        writeln(0)
+        # KataGame fork: model option G, the mark of a trained lead (-lead-trained above)
+        writeln(1 if args["lead_trained"] else 0)
         # Enclosure fork: the last placeholder (model option H, neuralnet/desc.cpp) holds the model's game. A binary
         # refuses a network of another game.
         writeln(option_h)

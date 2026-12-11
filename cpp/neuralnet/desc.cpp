@@ -2946,6 +2946,7 @@ ModelDesc::ModelDesc()
     metaEncoderVersion(0),
     preferPassAliveUnderSuicideRules(false),
     preferExcludeTerritoryAdjacentToAtari(false),
+    modelMarksLeadTrained(false),
     postProcessParams(),
     archSummary()
 {}
@@ -3089,8 +3090,12 @@ ModelDesc::ModelDesc(istream& in, const string& sha256_, bool binaryFloats) {
     if(unused != 0) throw StringError(name + ": unknown/unsupported model option E: " + Global::intToString(unused));
     in >> unused;
     if(unused != 0) throw StringError(name + ": unknown/unsupported model option F: " + Global::intToString(unused));
+    //KataGame fork (abscls-shfz.51): option G is the mark of a trained lead (ModelDesc::modelMarksLeadTrained). The ONNX
+    //metadata does not carry it yet (GAMES.md, abscls-bd7), so a .onnx model reads as 0, the file does not say.
     in >> unused;
-    if(unused != 0) throw StringError(name + ": unknown/unsupported model option G: " + Global::intToString(unused));
+    if(unused != 0 && unused != 1)
+      throw StringError(name + ": unknown/unsupported model option G: " + Global::intToString(unused));
+    modelMarksLeadTrained = unused == 1;
     //Enclosure fork: option H holds the model's game (design 07 of the engine repository, "The model file's game"). The
     //ONNX metadata does not carry it yet (GAMES.md), so a .onnx model is not checked.
     string modelGame;
@@ -3104,6 +3109,7 @@ ModelDesc::ModelDesc(istream& in, const string& sha256_, bool binaryFloats) {
     numInputMetaChannels = 0;
     preferPassAliveUnderSuicideRules = false;
     preferExcludeTerritoryAdjacentToAtari = false;
+    modelMarksLeadTrained = false;
     //Enclosure fork: a model of this version has no option H, so it is Enclosure's.
     checkModelGame(name, "0");
   }
@@ -3173,6 +3179,7 @@ ModelDesc& ModelDesc::operator=(ModelDesc&& other) {
   metaEncoderVersion = other.metaEncoderVersion;
   preferPassAliveUnderSuicideRules = other.preferPassAliveUnderSuicideRules;
   preferExcludeTerritoryAdjacentToAtari = other.preferExcludeTerritoryAdjacentToAtari;
+  modelMarksLeadTrained = other.modelMarksLeadTrained;
   postProcessParams = other.postProcessParams;
   archSummary = other.archSummary;
   trunk = std::move(other.trunk);

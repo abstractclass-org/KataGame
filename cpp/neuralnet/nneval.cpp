@@ -229,6 +229,7 @@ NNEvaluator::NNEvaluator(
     modelHasRegret = !desc.valueHead.regretHeads.empty();
     modelHasIntrinsic = desc.valueHead.intrinsicVersion >= 1;
     modelHasEnding = desc.valueHead.endingVersion >= 1;
+    modelMarksLead = desc.modelMarksLeadTrained;
     //Export stage 2: copied before createComputeContext, which may scale the model's weights for its backend.
     modelHasPolicyAux = modelHasAux && desc.policyHead.auxVersion >= 1;
     if(modelHasAux && desc.valueHead.auxVersion >= 2) {
@@ -266,6 +267,7 @@ NNEvaluator::NNEvaluator(
     modelHasRegret = false;
     modelHasIntrinsic = false;
     modelHasEnding = false;
+    modelMarksLead = false;
     inputsVersion = NNModelVersion::getInputsVersion(modelVersion);
   }
 

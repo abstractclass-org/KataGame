@@ -147,6 +147,7 @@ def export_random_model(tmp_path, game=None):
 def test_the_export_writes_0_for_enclosure_and_another_games_name_into_option_h(tmp_path, game_without_ownership):
     header = export_random_model(tmp_path / "enclosure")
     assert header[1] == b"17" and header[OPTION_H] == b"0"
+    assert header[OPTION_H - 1] == b"0"  # option G, the mark of a trained lead (tests/test_lead_mark.py)
     assert export_random_model(tmp_path / "stub", game="stubgame")[OPTION_H] == b"stubgame"
     assert export_random_model(tmp_path / "connect4", game="connect4")[OPTION_H] == b"connect4"
 

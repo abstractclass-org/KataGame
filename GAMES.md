@@ -49,6 +49,7 @@ training scripts"). The map below gives each step's work.
 | `cpp/tests/enclosure/testlegalrows.cpp` | The legal moves in the training rows (`LEGAL_MOVES_IN_ROWS`), for the build's game: the mask of each kind of row against the rules' legal moves, the array's absence in a game without the member, and the writer's stops. |
 | `cpp/tests/enclosure/testgameends.cpp` | The end of a game through the front, for the build's game: the rules' end and draws as a class of their own (optional members) in the history, the evaluator, the search's terminal nodes, self-play's targets and rows, and RGSC's outcome, also of a game at the move cap. |
 | `cpp/tests/enclosure/testendinghead.cpp` | The ending head (abscls-shfz.49): the value head's option C, the log-softmax, the average over the symmetries, and the search's average over the tree (sums, terminal moves, the view of each player, the analysis's `endingLog`). With no argument it checks the format and the log-softmax, on any build. With a network with the head, one without, and a file of positions, the rest. |
+| `cpp/tests/enclosure/testleadmark.cpp` | The mark of a trained lead (abscls-shfz.51): the loader reads model option G as 0 or 1 and refuses any other value, a moved description keeps the mark, a file of version 14 has none, and `NNEvaluator::modelMarksLeadTrained` gives the file's mark. It takes a network of version 15 or later and one of version 14. `python/tests/test_lead_mark.py` checks the exporter's side. |
 | `cpp/tests/games/<game>/` | A game of the tests: both parts of a small game, for members that no game of `cpp/game/` builds with yet ("Choosing the game"). `endings` has every kind of ending and `LEGAL_MOVES_IN_ROWS`. `slides` has 469 policy slots, two sizes of board and an opening, and `LEGAL_MOVES_IN_ROWS`. |
 | `cpp/tests/enclosure/testgameareas.cpp` | The look-ahead area and the komi area (optional members of the encoding part) through the front, for the build's game: the short-term value targets' lambdas and the komi draw's standard deviation, against each game's pinned areas, and the defaults with stub games. |
 | `cpp/tests/enclosure/testcheapsearch.cpp` | Self-play's full and cheap searches (`play.cpp`'s `GameRunner`), for the build's game: the share of full searches among the actions that draw one, with `cheapSearchPerMove`, the search of an action that continues a move, and with `cheapSearchPerTurn`, the search of an action in the turn of the action before it. |
@@ -1060,6 +1061,14 @@ to parse unused params"). A file that writes `enclosure` there (no export writes
 ONNX metadata (`neuralnet/onnxmodelbuilder.cpp`) does not carry the game yet, so a `.onnx` file is not checked: its
 change waits for the TensorRT and ONNX backends (abscls-bd7). Design 07 of the engine repository, "The model file's
 game", gives the reasons.
+
+Model option G, the spare option before it, marks a network that trained on lead targets: 1 with the export's
+`-lead-trained`, else 0 (`ModelDesc::modelMarksLeadTrained`). 0 means that the file does not say, never that the lead is
+untrained: every Enclosure file holds 0, and its lead is trained. Only Tak's protocol reads the mark, to give its lead
+(design 12 of the engine repository's Tak). The export refuses the flag for a checkpoint whose running metrics hold no
+lead loss, and for a version below 15, which has no option G and reads as 0. A binary from before refuses a marked file.
+The ONNX metadata does not carry the mark either (abscls-bd7): a `.onnx` file reads as 0, so Tak's protocol does
+not list its lead as trained.
 
 A network of another largest board than the binary's (Tak's policy grows with its board) has other policy channels, so
 the loader refuses it too: `p2Conv.outChannels (1022) != 510: the network's policy is not this binary's, which has 255
