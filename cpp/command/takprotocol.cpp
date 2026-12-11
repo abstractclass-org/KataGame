@@ -1,5 +1,5 @@
 // Tak's engine protocol, Takumi's: Enclosure's and Blueprints' (command/enclosureprotocol.cpp,
-// command/blueprintsprotocol.cpp, the engine repository's docs/design/04-notation-and-protocol.md), version 0.8.3, with
+// command/blueprintsprotocol.cpp, the engine repository's docs/design/04-notation-and-protocol.md), version 0.9.0, with
 // Tak's fields and PTN's moves. See takprotocol.h. The engine repository's games/tak/docs/design/12-browser-module.md
 // gives the fields and the reasons.
 //
@@ -50,7 +50,10 @@
 // Every win chance and score is from White's side, White the first player (KataGo's Black). A draw (a flat tie after
 // komi, the 50-ply rule) is KataGo's no result: the win chance counts it as half a win, and "drawChance" gives its
 // chance, for the root and for each candidate. The score is the flat margin, White's flats on top minus Black's and the
-// komi, which the network learns from the games that ended by the flat count only. The lead is not trained.
+// komi, which the network learns from the games that ended by the flat count only. "scoreLead" is the lead in flats,
+// with a network whose file marks its lead as trained: null, for the root and each candidate, when no komi within 15
+// flats makes the position even (findsEvenKomi). Another network's "scoreLead" means nothing, and "trained" leaves it
+// out.
 // Results are reproducible, as Enclosure's: each evaluation's symmetry comes from its cache key, and the search's
 // random numbers from the query's "seed" and the position.
 //
@@ -69,6 +72,8 @@
 #include "../game/tak/positioncheck.h"
 #include "../game/tak/tinue.h"
 #include "../neuralnet/nneval.h"
+#include "../program/play.h"
+#include "../program/playutils.h"
 #include "../program/setup.h"
 #include "../search/search.h"
 #include "../search/searchnode.h"
@@ -105,8 +110,10 @@ namespace {
 // client of 0.8.0 does not know, and ignores. 0.8.2 accepts the move "pass" (passTurn), which 0.8.1 refused. 0.8.3
 // adds the road chances, "roadWinChance" and "roadLossChance", to the root and each move of an analysis, and to the
 // trained list, when the network has the ending head and the backend computes it (abscls-shfz.49). A client of 0.8.2
-// ignores them.
-const char* PROTOCOL = "0.8.3";
+// ignores them. 0.9.0 gives the lead (abscls-shfz.51): with a network whose file marks its lead as trained, "scoreLead"
+// is in the trained list, and it is null, not a number, where the position has no even komi. A client of 0.8 expects a
+// number there, so the change is a breaking one.
+const char* PROTOCOL = "0.9.0";
 // The first build that searched as this one does (design 04, "The same search"), given as each reply's "search". A
 // change that can alter an analysis reply sets it to "", and the build then names itself. After that build's release,
 // it takes the released build's name.
@@ -863,8 +870,7 @@ json modelInfo() {
 }
 
 json queryVersion(const json& q) {
-  // The outputs that Tak's networks train: the draw is a class of its own, and the score trains on flat endings. The
-  // lead is off, so scoreLead is not trained (games/tak/docs/design/06-heads-and-results.md, "Decision: the result").
+  // The outputs that every network of Tak trains: the draw is a class of its own, and the score trains on flat endings.
   json trained = json::array({"winrate", "drawChance", "scoreSelfplay", "scoreStdev", "policy", "ownership"});
   // The road chances come from the ending head, which only some networks have (design 12, "Decision: the road chances
   // and the lead").
@@ -872,6 +878,9 @@ json queryVersion(const json& q) {
     trained.push_back("roadWinChance");
     trained.push_back("roadLossChance");
   }
+  // The lead, only when the network's file marks it as trained (export_model_pytorch.py -lead-trained).
+  if(E.nnEval != nullptr && E.nnEval->modelMarksLeadTrained())
+    trained.push_back("scoreLead");
   // The games that the network trains on: the sizes, the opening and each size's komi (the means of its draws, and the
   // range that a komi is clipped to), as Tak's run sets them (games/tak/docs/design/04-board-sizes-and-komi.md,
   // selfplay_tak.cfg). A site refuses a game outside them.
@@ -981,7 +990,7 @@ json loadModel(const json& q) {
 }
 
 // KataGo's names of the draw's share (a no result) -> the protocol's: "drawChance" beside "winrate", and the network's
-// "rawDrawChance" beside "rawWinrate". KataGo's scoreMean repeats the lead, which Tak does not train: it goes.
+// "rawDrawChance" beside "rawWinrate". KataGo's scoreMean repeats scoreLead: it goes.
 void renameFields(json& j) {
   if(j.contains("noResultValue")) {
     j["drawChance"] = j["noResultValue"];
@@ -1029,6 +1038,39 @@ void addRoadChances(json& j) {
   j["roadLossChance"] = Global::roundDynamic(loss * roadShare(logs[1], logs[3], loss), 8);
 }
 
+// The lead's availability (design 12, "Decision: the road chances and the lead"). Self-play measures a position's lead
+// as the komi that makes it even, inside a bracket of komis, by searches of 6 visits (PlayUtils::computeLead). A
+// position that a road decides has no such komi. The check is that bracket's two ends: one search of 6 visits at komi
+// -15 and one at +15 (the range that Tak's run clips a komi to, selfplay_tak.cfg).
+const float LEAD_CHECK_KOMI = 15.0f;
+const int64_t LEAD_CHECK_VISITS = 6;
+
+// Whether the searched win-loss values at the two ends show an even komi between them: they differ in sign, or exactly
+// one is 0. Two zeros show none: no komi changes the result, as in a draw by the 50-ply rule.
+bool valuesCross(double low, double high) {
+  const int a = (low > 0) - (low < 0), b = (high > 0) - (high < 0);
+  return a != b;
+}
+
+// Each check's searches have a new object with a constant seed, so the analysis's search keeps its state. They use the
+// analysis's settings with no noise (PlayUtils::getWhiteScoreValues, as self-play). So the answer depends on the
+// position, the network and the settings alone. The evaluations go through the shared cache, whose keys hold the komi.
+bool findsEvenKomi(const Game& g) {
+  SearchParams p = E.params;
+  p.wideRootNoise = 0.0;
+  p.maxTime = 1e20;
+  p.nodeTableShardsPowerOfTwo = 8;  // a tree of 6 visits
+  Search search(p, E.nnEval, E.logger, "leadcheck");
+  double values[2];
+  for(int end = 0; end < 2; end++) {
+    BoardHistory hist = g.hist;
+    hist.setKomi(end == 0 ? -LEAD_CHECK_KOMI : LEAD_CHECK_KOMI);
+    values[end] = PlayUtils::getWhiteScoreValues(
+      &search, g.board, hist, g.pla(), LEAD_CHECK_VISITS, OtherGameProperties()).winLossValue;
+  }
+  return valuesCross(values[0], values[1]);
+}
+
 // The query's "seed" as text (default 0): a string as it is, a non-negative integer in decimal (analyze checks it).
 string seedText(const json& q) {
   const json* s = field(q, "seed");
@@ -1037,7 +1079,8 @@ string seedText(const json& q) {
 
 // An analysis query's reply from the search's tree as it is now (during a search in slices, or after it). KataGo's move
 // strings are Tak's protocol text, PTN's short form (tak::GameRules::protocol_text), so the moves need no change.
-json analysisReply(const json& q, const Game& g, bool during) {
+// noLead: the position has no even komi, so no lead either (findsEvenKomi), and each "scoreLead" is null.
+json analysisReply(const json& q, const Game& g, bool during, bool noLead) {
   int pvLen = 15;
   if(const json* l = field(q, "analysisPVLen"))
     if(l->is_number_integer())
@@ -1056,6 +1099,11 @@ json analysisReply(const json& q, const Game& g, bool during) {
   json rootInfo = std::move(out["rootInfo"]);
   renameFields(rootInfo);
   addRoadChances(rootInfo);
+  if(noLead) {
+    rootInfo["scoreLead"] = nullptr;
+    for(json& mi : out["moveInfos"])
+      mi["scoreLead"] = nullptr;
+  }
   rootInfo["currentPlayer"] = PLAYERS[g.pla() == P_BLACK ? 0 : 1];
   json reply = {
     {"id", q["id"]}, {"isDuringSearch", during}, {"turnNumber", g.played}, {"engine", engineTag()},
@@ -1101,6 +1149,7 @@ struct Running {
   int64_t maxVisits = 0, nonPlayoutVisits = 0, playouts = 0;
   int64_t sliceVisits = 0;  // 0: by time
   double sliceSeconds = 0;
+  bool noLead = false;  // the lead check's answer, made once before the search
 };
 Running* RUN = nullptr;
 
@@ -1128,7 +1177,7 @@ json runSlice() {
     }
   }
   const bool during = r.playouts + r.nonPlayoutVisits < r.maxVisits;
-  const json reply = analysisReply(r.query, *r.game, during);
+  const json reply = analysisReply(r.query, *r.game, during, r.noLead);
   if(!during)
     endRunning();
   return reply;
@@ -1207,6 +1256,8 @@ json analyze(const json& q) {
       return errorReply(q["id"], {"overrideSettings", "a search in slices has no maxTime: stop it by terminate"});
   }
   endRunning();  // one search at a time: a new query ends the one before
+  // A network without the mark pays for no check, and its reply keeps the number that KataGo gives.
+  const bool noLead = E.nnEval->modelMarksLeadTrained() && !findsEvenKomi(*g);
   p.maxVisits = visits;
   p.maxPlayouts = (int64_t)1 << 50;
   p.maxTime = maxTime;
@@ -1222,9 +1273,9 @@ json analyze(const json& q) {
   E.search->numSearchesBegun = 0;
   if(slice == nullptr) {
     E.search->runWholeSearch(g->pla());
-    return analysisReply(q, *g, false);
+    return analysisReply(q, *g, false, noLead);
   }
-  RUN = new Running{q, std::move(g), nullptr, visits, 0, 0, sliceVisits, sliceSeconds};
+  RUN = new Running{q, std::move(g), nullptr, visits, 0, 0, sliceVisits, sliceSeconds, noLead};
   E.search->beginSearch(false);
   RUN->nonPlayoutVisits = E.search->getRootVisits();
   RUN->thread = new SearchThread(0, *E.search);
@@ -1244,7 +1295,7 @@ json terminateQuery(const json& q) {
   const json id = q.contains("terminateId") ? q["terminateId"] : q["id"];
   if(!isRunning(id))
     return errorReply(q["id"], {"terminateId", "no search in slices runs with this id"});
-  json reply = analysisReply(RUN->query, *RUN->game, false);
+  json reply = analysisReply(RUN->query, *RUN->game, false, RUN->noLead);
   reply["terminated"] = true;
   endRunning();
   return reply;
