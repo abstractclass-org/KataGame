@@ -102,6 +102,11 @@ void NeuralNet::globalCleanup() {
 static std::mutex gpuLibraryPlanningMutex;
 
 #ifdef KATAGO_GPU_CUDA
+// KataGame fork (abscls-orqq): whether a context of this process has CUDA graphs on (see excludeGraphCaptures).
+static std::atomic<bool> cudaGraphsInUse(false);
+#endif
+
+#ifdef KATAGO_GPU_CUDA
 //---------------------------------------------------------------------------------
 // cudnn SDPA support. Graphs + execution plans cached lazily per SDPAGraphKey (batch size, head
 // geometry, seqLen, hasMask, dtype - see SDPAGraphKey below).
@@ -6369,6 +6374,8 @@ ComputeContext* NeuralNet::createComputeContext(
     cfg.contains("cudaBlockingSync") ? cfg.getBool("cudaBlockingSync") : false;
   context->useCudaGraphs =
     cfg.contains("cudaUseCudaGraphs") ? cfg.getBool("cudaUseCudaGraphs") : false;
+  if(context->useCudaGraphs)
+    cudaGraphsInUse = true;
   context->mmaAttentionFP16Accum =
     cfg.contains("cudaMmaAttentionFP16Accum") ? cfg.getBool("cudaMmaAttentionFP16Accum") : false;
   return context;
@@ -6508,7 +6515,7 @@ static Fp8CalibrationRows readFp8CalibrationRows(const string& file) {
 // destroying one handle can invalidate a capture in progress on another handle. Such a capture
 // fails cleanly, and the batch size gets a few more capture attempts before it is left
 // uncaptured. ROCm is stricter, and keeps captures and handle creation and destruction apart
-// (see rocmGraphCaptureMutex).
+// (see rocmGraphCaptureMutex). KataGame fork (abscls-orqq): CUDA too, as that failure was not clean.
 struct ForwardGraphCache {
   // Set once at handle creation. Only FP16 handles use graphs. Graphs were also tried for FP32 on
   // CUDA and gave no speedup on the GPUs that normally run FP32, so FP32 was left without them.
@@ -6547,18 +6554,29 @@ struct ForwardGraphCache {
   }
 };
 
-#ifdef KATAGO_GPU_HIP
 // HIP rejects operations on the legacy default stream, such as the synchronous weight uploads and
 // the default-stream synchronize of handle creation, while any stream in the process is capturing
 // a graph, and the capture then fails too. CUDA allows them while a non-blocking stream captures.
 // GPU library setup and teardown may also do this internally. So on ROCm, creating and destroying
 // a compute handle holds this lock exclusively, and a capture holds it shared and is skipped when
 // it is not immediately available (see runForwardMaybeGraph).
+//
+// KataGame fork (abscls-orqq): on CUDA too, while a context has graphs on. A capture failed there while another
+// thread freed and built handles, and the pass that then ran without a graph failed too, in cuDNN 9.26
+// (CUDNN_STATUS_EXECUTION_FAILED_CUDART), which ends the process. Self-play frees and builds handles at each new
+// network, while the old one plays and captures.
 static std::shared_mutex& rocmGraphCaptureMutex() {
   static std::shared_mutex mutex;
   return mutex;
 }
+// The exclusive side of the lock. On CUDA without graphs it holds nothing, so handles are built side by side as before.
+static std::unique_lock<std::shared_mutex> excludeGraphCaptures() {
+#ifdef KATAGO_GPU_CUDA
+  if(!cudaGraphsInUse)
+    return std::unique_lock<std::shared_mutex>();
 #endif
+  return std::unique_lock<std::shared_mutex>(rocmGraphCaptureMutex());
+}
 
 struct ComputeHandle {
   std::unique_ptr<CudaHandles> cudaHandles;
@@ -6593,6 +6611,8 @@ struct ComputeHandle {
     inputsUseNHWC(inputsUseNHWC_),
     usingNHWC(useNHWC)
   {
+    // KataGame fork (abscls-orqq): the probes, the weights and the FP8 calibration below, see rocmGraphCaptureMutex.
+    const std::unique_lock<std::shared_mutex> captureExclusion = excludeGraphCaptures();
     cudaHandles = std::make_unique<CudaHandles>(majorComputeCapability,minorComputeCapability);
     // Must be set before building the model: ConvLayer reads it at construction to pick the 1x1 conv path,
     // and the weight-owning layers read shareModelWeights at construction.
@@ -6882,23 +6902,19 @@ struct ComputeHandle {
   }
 #endif
   ~ComputeHandle() {
-#ifdef KATAGO_GPU_HIP
     // See rocmGraphCaptureMutex. The GPU resources are released below under the lock, rather than
     // by the member destructors after this body returns.
-    std::unique_lock<std::shared_mutex> captureExclusion(rocmGraphCaptureMutex());
-#endif
+    const std::unique_lock<std::shared_mutex> captureExclusion = excludeGraphCaptures();
     // The member destructors below free device and host buffers without waiting for pending
     // stream work. Normal paths are safe because getOutput ends with a stream synchronize, but
     // teardown after an error partway through getOutput could otherwise free memory that async
     // copies or kernels still reference.
     (void)cudaStreamSynchronize(cudaHandles->stream.stream);
-#ifdef KATAGO_GPU_HIP
     graphCache.destroyAll();
     buffers.reset();
     scratch.reset();
     model.reset();
     cudaHandles.reset();
-#endif
   }
 
   ComputeHandle() = delete;
@@ -7431,16 +7447,12 @@ struct InputBuffers {
 };
 
 InputBuffers* NeuralNet::createInputBuffers(const LoadedModel* loadedModel, int maxBatchSize, int nnXLen, int nnYLen) {
-#ifdef KATAGO_GPU_HIP
   // Pinned host allocation, see rocmGraphCaptureMutex.
-  std::unique_lock<std::shared_mutex> captureExclusion(rocmGraphCaptureMutex());
-#endif
+  const std::unique_lock<std::shared_mutex> captureExclusion = excludeGraphCaptures();
   return new InputBuffers(loadedModel,maxBatchSize,nnXLen,nnYLen);
 }
 void NeuralNet::freeInputBuffers(InputBuffers* inputBuffers) {
-#ifdef KATAGO_GPU_HIP
-  std::unique_lock<std::shared_mutex> captureExclusion(rocmGraphCaptureMutex());
-#endif
+  const std::unique_lock<std::shared_mutex> captureExclusion = excludeGraphCaptures();
   delete inputBuffers;
 }
 
@@ -7506,7 +7518,6 @@ static void runForwardMaybeGraph(
          "this batch size will run uncaptured from now on" : "running this batch uncaptured and retrying the capture later"));
     runUncaptured();
   };
-#ifdef KATAGO_GPU_HIP
   // See rocmGraphCaptureMutex. While another handle is being created or destroyed, run this pass
   // uncaptured and capture on a later use of this batch size.
   std::shared_lock<std::shared_mutex> captureLock(rocmGraphCaptureMutex(), std::try_to_lock);
@@ -7515,7 +7526,6 @@ static void runForwardMaybeGraph(
     runUncaptured();
     return;
   }
-#endif
   if(cudaStreamBeginCapture(stream, cudaStreamCaptureModeRelaxed) != cudaSuccess) {
     giveUp("begin capture");
     return;

@@ -4,6 +4,7 @@
 //   testcudagraphs bytes  MODEL ROWS_FILE [MAX_BATCH]
 //   testcudagraphs churn  MODEL ROWS_FILE [SECONDS]
 //   testcudagraphs memory MODEL ROWS_FILE [MAX_BATCH]
+//   testcudagraphs cause  MODEL ROWS_FILE [CAPTURES]
 //
 // It builds only against a CUDA build (tests/enclosure/build.sh BUILD_DIR OUT_DIR, with TESTS=testcudagraphs), and it
 // names no game. The network runs in FP16 and NHWC, with the trunk that the environment asks for
@@ -20,11 +21,17 @@
 //   backend's hook for this test): the call whose capture failed must have the right outputs too, and after 3 failures
 //   the size runs without a graph. The test also fails when a graph is missing, when a capture fails by itself, and
 //   when the outputs say nothing (a value that is not finite, or the same outputs for other rows).
-// churn: for SECONDS (default 60), two threads build, calibrate, use and free handles again and again, and each
-//   captures graphs and compares its outputs, as a run does when it loads a network while the old one plays. A capture
-//   may fail there (a free waits for the device), but every output must stay the same, and most captures must succeed.
+// churn: two threads build, calibrate, use and free handles again and again, for a third of SECONDS (default 60) with
+//   graphs off and then for the rest with graphs on, as a run does when it loads a network while the old one plays.
+//   With graphs on, the first thread keeps each handle until it has the graph of each size, and it evaluates beside the
+//   second thread's builds and frees all the time. Every output must be right, and no capture may fail: a capture never
+//   runs beside a build or a free (rocmGraphCaptureMutex). The run with graphs off is the control.
 // memory: the GPU memory of the graphs of batch sizes 1 to MAX_BATCH (default 64), for two handles (a run's two server
 //   threads) and for four (while it holds two networks). Other programs on the GPU disturb it.
+// cause: no check, a diagnosis of why a capture needs that lock: while another thread makes one kind of call again and
+//   again without the lock (a cuBLAS handle made and destroyed, a cuDNN handle, device memory, a stream), up to
+//   CAPTURES captures (default 100). It prints the failed captures, the first error of a pass outside a capture with
+//   the libraries' own texts, and whether the same call then works. The program may crash here, an answer too.
 //
 // The last line is the verdict: "testcudagraphs MODE: PASS ..." (exit 0) or "... FAIL ..." (exit 1).
 
@@ -36,13 +43,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
 #include <sstream>
 #include <thread>
 
-#include <cuda_runtime_api.h>
+#include "../../neuralnet/cudaincludes.h"
 
 #include "../../core/config_parser.h"
 #include "../../core/logger.h"
@@ -107,7 +115,8 @@ const Kind GATHER = {false, true, true};
 const Kind AUX = {true, true, false};
 const Kind FLOATS = {false, false, false};
 
-//The network, its rows, and a context with graphs and one without.
+//The network, its rows, and a context without graphs and, unless noGraphs, one with them. A context with graphs turns
+//the lock of rocmGraphCaptureMutex on for the rest of the process.
 struct Net {
   const Rows rows;
   ostringstream log;
@@ -117,7 +126,7 @@ struct Net {
   bool hasAux, hasPolicyAux;
   int beliefLen;
 
-  Net(const string& modelFile, const string& rowsFile)
+  Net(const string& modelFile, const string& rowsFile, bool noGraphs = false)
     : rows(readRows(rowsFile)), logger(nullptr, false, true, false, false),
       model(NeuralNet::loadModelFile(modelFile, ""))
   {
@@ -126,7 +135,8 @@ struct Net {
     if(desc.numInputChannels != rows.channels || desc.numInputGlobalChannels != rows.globals ||
        rows.len != NNPos::MAX_BOARD_LEN || desc.numInputMetaChannels != 0)
       throw StringError("the rows are not of the network's inputs");
-    for(int graphs = 0; graphs < 2; graphs++) {
+    contexts[1] = NULL;
+    for(int graphs = 0; graphs < (noGraphs ? 1 : 2); graphs++) {
       map<string, string> kvs = {{"cudaUseNHWC", "true"}, {"cudaUseCudaGraphs", graphs ? "true" : "false"}};
       ConfigParser cfg(kvs);
       contexts[graphs] =
@@ -139,7 +149,8 @@ struct Net {
   }
   ~Net() {
     for(ComputeContext* c: contexts)
-      NeuralNet::freeComputeContext(c);
+      if(c != NULL)
+        NeuralNet::freeComputeContext(c);
     NeuralNet::freeLoadedModel(model);
   }
   int count(const string& text) const {
@@ -365,9 +376,10 @@ int testBytes(Net& net, int maxBatch) {
     unstable, afterFailures.empty() ? "the right outputs at each call" : afterFailures.c_str()));
 }
 
-int testChurn(Net& net, double seconds) {
+//The churn of one setting: "" or the fault, and the counts in facts.
+string churn(Net& net, bool graphs, double seconds, string& facts) {
   const int maxBatch = 64, sizes = 16, uses = 3;
-  const int minHandles = 10;  //of each thread: fewer say nothing about a capture beside a build or a free
+  const int minHandles = 5;  //of each thread: fewer say nothing about an evaluation beside a build or a free
   vector<vector<float>> want;
   {
     Engine off(net, false, maxBatch);
@@ -377,24 +389,17 @@ int testChurn(Net& net, double seconds) {
   }
   const string trunk = net.missingTrunk();
   if(!trunk.empty())
-    return verdict("churn", trunk, "");
+    return trunk;
   const auto start = chrono::steady_clock::now();
-  auto over = [&]() { return chrono::duration<double>(chrono::steady_clock::now() - start).count() > seconds; };
-  atomic<int> captured(0), wanted(0), different(0);
+  auto since = [&]() { return chrono::duration<double>(chrono::steady_clock::now() - start).count(); };
+  atomic<int> calls(0), different(0), captured(0), incomplete(0);
   atomic<int> handles[2] = {{0}, {0}};
   atomic<bool> failed(false);
   string errors[2];
-  //A thread's handles, one after another, each with graphs of the batch sizes from first on.
-  auto churn = [&](int who, int firstSize) {
+  auto guarded = [&](int who, const function<void()>& oneHandle) {
     try {
-      while(!over() && !failed) {
-        Engine on(net, true, maxBatch);
-        for(int n = firstSize; n <= sizes; n++)
-          for(int use = 0; use < uses; use++)
-            if(!sameBytes(on.run(n, 31 * n + use, PLAIN), want[(size_t)(n - 1) * uses + use]))
-              different++;
-        captured += on.graphs();
-        wanted += sizes - firstSize + 1;
+      while(since() < seconds && !failed) {
+        oneHandle();
         handles[who]++;
       }
     }
@@ -403,22 +408,142 @@ int testChurn(Net& net, double seconds) {
       failed = true;
     }
   };
-  //The second thread's handles live shorter, so its builds and frees fall all over the first one's captures.
-  thread a(churn, 0, 1), b(churn, 1, sizes);
+  auto runSize = [&](Engine& engine, int n, int use) {
+    calls++;
+    if(!sameBytes(engine.run(n, 31 * n + use % uses, PLAIN), want[(size_t)(n - 1) * uses + use % uses]))
+      different++;
+  };
+  //The old network: it plays on, round after round of the sizes, until it has every graph (without graphs, 100 rounds).
+  //A capture waits for a moment without a build, so that takes some of the second thread's handles. 20 s are far more.
+  thread a(guarded, 0, [&]() {
+    Engine engine(net, graphs, maxBatch);
+    const double born = since();
+    for(int use = 0; !failed && (graphs ? engine.graphs() < sizes && since() - born < 20 : use < 100); use++)
+      for(int n = 1; n <= sizes; n++)
+        runSize(engine, n, use);
+    for(int n = 1; n <= sizes; n++)
+      runSize(engine, n, n);
+    captured += engine.graphs();
+    if(graphs && engine.graphs() < sizes)
+      incomplete++;
+  });
+  //The new networks: a build, some use, a free, with short rests in which the first thread can capture.
+  thread b(guarded, 1, [&]() {
+    {
+      Engine engine(net, graphs, maxBatch);
+      for(int use = 0; use < uses; use++)
+        runSize(engine, sizes, use);
+      this_thread::sleep_for(chrono::milliseconds(10));
+    }
+    this_thread::sleep_for(chrono::milliseconds(10));
+  });
   a.join();
   b.join();
-  string fault;
+  facts = Global::strprintf(
+    "graphs %s, %.0f s: %d handles beside %d, %d calls, %d graphs, %d failed captures", graphs ? "on" : "off", seconds,
+    (int)handles[0], (int)handles[1], (int)calls, (int)captured, net.failedCaptures());
   if(failed)
-    fault = "an error: " + errors[0] + errors[1];
-  else if(different > 0)
-    fault = to_string(different) + " calls differ";
-  else if(handles[0] < minHandles || handles[1] < minHandles)
-    fault = "too short to say anything";
-  else if(captured * 2 < wanted)
-    fault = "most captures failed";
-  return verdict("churn", fault, Global::strprintf(
-    "%.0f s, %d handles beside %d, each built, used and freed, %d graphs of %d captured, %d failed captures", seconds,
-    (int)handles[0], (int)handles[1], (int)captured, (int)wanted, net.failedCaptures()));
+    return "an error in the " + string(errors[0].empty() ? "second" : "first") + " thread: " + errors[0] + errors[1];
+  if(different > 0)
+    return to_string(different) + " calls differ";
+  if(net.failedCaptures() > 0)
+    return "captures failed (see the log above)";
+  if(incomplete > 0)
+    return to_string(incomplete) + " handles did not get every graph in 20 s";
+  if(handles[0] < minHandles || handles[1] < minHandles)
+    return "too few handles to say anything";
+  return "";
+}
+
+int testChurn(const string& modelFile, const string& rowsFile, double seconds) {
+  string faults[2], facts[2];
+  for(int graphs = 0; graphs < 2; graphs++) {
+    Net net(modelFile, rowsFile, graphs == 0);
+    faults[graphs] = churn(net, graphs == 1, graphs ? seconds * 2 / 3 : seconds / 3, facts[graphs]);
+  }
+  string fault;
+  for(int graphs = 0; graphs < 2; graphs++)
+    if(!faults[graphs].empty())
+      fault += string(fault.empty() ? "" : "; ") + "with graphs " + (graphs ? "on: " : "off: ") + faults[graphs];
+  return verdict("churn", fault, facts[0] + "; " + facts[1]);
+}
+
+//The libraries' texts of this thread's last errors.
+string lastErrors() {
+  const cudaError_t cuda = cudaGetLastError();
+  string text = string("cuda: ") + cudaGetErrorName(cuda);
+#if CUDNN_MAJOR >= 9
+  vector<char> message(4096, '\0');
+  cudnnGetLastErrorString(message.data(), message.size() - 1);
+  text += string(", cuDNN: ") + message.data();
+#endif
+  return text;
+}
+
+int testCause(Net& net, int captures) {
+  const int maxBatch = 64;
+  Engine off(net, false, maxBatch);
+  const vector<pair<string, function<void()>>> suspects = {
+    {"nothing", []() { this_thread::sleep_for(chrono::milliseconds(1)); }},
+    {"a cuBLAS handle", []() {
+       cublasHandle_t h;
+       if(cublasCreate(&h) == CUBLAS_STATUS_SUCCESS) (void)cublasDestroy(h);
+     }},
+    {"a cuDNN handle", []() {
+       cudnnHandle_t h;
+       if(cudnnCreate(&h) == CUDNN_STATUS_SUCCESS) (void)cudnnDestroy(h);
+     }},
+    {"device memory", []() { void* m; if(cudaMalloc(&m, 1 << 20) == cudaSuccess) (void)cudaFree(m); }},
+    {"a stream", []() {
+       cudaStream_t s;
+       if(cudaStreamCreateWithFlags(&s, cudaStreamNonBlocking) == cudaSuccess) (void)cudaStreamDestroy(s);
+     }},
+  };
+  string facts;
+  for(const auto& suspect: suspects) {
+    const int failedBefore = net.failedCaptures();
+    int calls = 0, different = 0, threw = 0, again = 0;
+    string firstError;
+    Engine on(net, true, maxBatch);
+    atomic<bool> stop(false);
+    atomic<int64_t> times(0);
+    thread other([&]() {
+      while(!stop) {
+        suspect.second();
+        times++;
+      }
+    });
+    for(int n = 1; n <= maxBatch && on.graphs() + net.failedCaptures() - failedBefore < captures && threw < 3; n++)
+      for(int use = 0; use < 5; use++) {
+        const vector<float> a = off.run(n, 31 * n + use, PLAIN);
+        calls++;
+        try {
+          if(!sameBytes(a, on.run(n, 31 * n + use, PLAIN)))
+            different++;
+        }
+        catch(const exception& e) {
+          threw++;
+          if(firstError.empty())
+            firstError = string(e.what()) + " [" + lastErrors() + "]";
+          try {
+            again += sameBytes(a, on.run(n, 31 * n + use, PLAIN)) ? 1 : 0;
+          }
+          catch(const exception&) {
+            (void)cudaGetLastError();
+          }
+        }
+      }
+    stop = true;
+    other.join();
+    const string line = Global::strprintf(
+      "%s (%lld times): %d graphs, %d failed captures, %d of %d calls threw, %d of them right when made again, "
+      "%d calls differ", suspect.first.c_str(), (long long)times, on.graphs(), net.failedCaptures() - failedBefore, threw,
+      calls, again, different);
+    printf("%s%s%s\n", line.c_str(), firstError.empty() ? "" : "; the first error: ", firstError.c_str());
+    fflush(stdout);
+    facts += (facts.empty() ? "" : "; ") + line;
+  }
+  return verdict("cause", "", facts);
 }
 
 double usedMiB() {
@@ -463,11 +588,12 @@ int testMemory(Net& net, int maxBatch) {
 
 int main(int argc, char** argv) {
   const string mode = argc >= 2 ? argv[1] : "";
-  if(argc < 4 || argc > 5 || (mode != "bytes" && mode != "churn" && mode != "memory")) {
-    fprintf(stderr, "usage: testcudagraphs bytes|churn|memory MODEL ROWS_FILE [MAX_BATCH, or churn's SECONDS]\n");
+  if(argc < 4 || argc > 5 || (mode != "bytes" && mode != "churn" && mode != "memory" && mode != "cause")) {
+    fprintf(stderr, "usage: testcudagraphs bytes|churn|memory|cause MODEL ROWS_FILE [MAX_BATCH, churn's SECONDS or "
+            "cause's CAPTURES]\n");
     return 2;
   }
-  const double number = argc == 5 ? atof(argv[4]) : mode == "churn" ? 60.0 : 64.0;
+  const double number = argc == 5 ? atof(argv[4]) : mode == "churn" ? 60.0 : mode == "cause" ? 100.0 : 64.0;
   if(number < 1) {
     fprintf(stderr, "the last argument is 1 or more\n");
     return 2;
@@ -477,10 +603,12 @@ int main(int argc, char** argv) {
     Board::initHash();
     ScoreValue::initTables();
     NeuralNet::globalInitialize();
-    {
+    if(mode == "churn")
+      result = testChurn(argv[2], argv[3], number);
+    else {
       Net net(argv[2], argv[3]);
       result = mode == "bytes" ? testBytes(net, (int)number)
-        : mode == "churn" ? testChurn(net, number) : testMemory(net, (int)number);
+        : mode == "memory" ? testMemory(net, (int)number) : testCause(net, (int)number);
     }
     NeuralNet::globalCleanup();
   }
