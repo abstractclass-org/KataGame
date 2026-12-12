@@ -4044,21 +4044,24 @@ class Model(torch.nn.Module):
         the same loss and gradients, less GPU memory, one more forward pass of the trunk. For a trunk whose
         activations do not fit the GPU at the batch of its recipe (b8c192nbt-fson-mish-rvgl-bnh at batch 64). A kind
         with a batch norm inside its blocks is refused: computing a block again would update its running statistics
-        twice. The per-block compiled trunk (compile_per_block_trunk) does not checkpoint."""
+        twice. The per-block compiled trunk (compile_per_block_trunk) does not checkpoint: with checkpointing on,
+        supports_per_block_compile() is false, so torch.compile takes the model as one graph."""
         if on and self.norm_kind in ("bnorm", "brenorm", "fixbrenorm"):
             raise ValueError(f"checkpointing the blocks of a model of norm kind {self.norm_kind} would update its "
                              "batch norms' running statistics twice")
-        self.checkpoint_blocks = bool(on)
+        if on and self.compile_per_block_trunk:
+            raise ValueError("the per-block compiled trunk does not checkpoint its blocks: set checkpointing before "
+                             "trainloop_helpers.configure_model_for_compile")
+        self.checkpoint_blocks = on
 
     def _run_block(self, block, out, mask, mask_sum_hw, mask_sum, extra_outputs, block_shared_data):
         """A trunk block's residual, checkpointed (set_checkpoint_blocks) in a pass that records gradients and no
         intermediate values (extra_outputs)."""
+        kwargs = dict(mask=mask, mask_sum_hw=mask_sum_hw, mask_sum=mask_sum, extra_outputs=extra_outputs,
+                      block_shared_data=block_shared_data)
         if self.checkpoint_blocks and torch.is_grad_enabled() and extra_outputs is None:
-            return torch.utils.checkpoint.checkpoint(
-                block, out, mask=mask, mask_sum_hw=mask_sum_hw, mask_sum=mask_sum, extra_outputs=None,
-                block_shared_data=block_shared_data, use_reentrant=False)
-        return block(out, mask=mask, mask_sum_hw=mask_sum_hw, mask_sum=mask_sum, extra_outputs=extra_outputs,
-                     block_shared_data=block_shared_data)
+            return torch.utils.checkpoint.checkpoint(block, out, use_reentrant=False, **kwargs)
+        return block(out, **kwargs)
 
     def get_has_intermediate_head(self) -> bool:
         return self.has_intermediate_head
@@ -4586,6 +4589,8 @@ class Model(torch.nn.Module):
             and self.metadata_encoder is None
             and self.gab_template_mlp is None
             and self.tab_module is None
+            # KataGame fork (the engine repository's abscls-b32u4.1): the per-block units do not checkpoint.
+            and not self.checkpoint_blocks
         )
 
     @torch._dynamo.disable(recursive=False)

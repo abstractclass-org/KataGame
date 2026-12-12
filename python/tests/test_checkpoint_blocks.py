@@ -45,13 +45,16 @@ def loss_of(model, binary, global_):
 def test_the_loss_and_the_gradients_are_those_without_checkpointing(kind):
     torch.manual_seed(1)
     binary, global_ = inputs(config("blueprints", 15, kind), 2)
-    results = []
-    for on in (False, True):
-        model = model_of(kind, on)
+    model = model_of(kind, False)
+
+    def run(on):
+        model.zero_grad(set_to_none=True)
+        model.set_checkpoint_blocks(on)
         loss = loss_of(model, binary, global_)
         loss.backward()
-        results.append((loss.detach(), {n: p.grad.clone() for n, p in model.named_parameters() if p.grad is not None}))
-    (loss0, grads0), (loss1, grads1) = results
+        return loss.detach(), {n: p.grad.clone() for n, p in model.named_parameters() if p.grad is not None}
+
+    (loss0, grads0), (loss1, grads1) = run(False), run(True)
     assert torch.equal(loss0, loss1)
     assert grads0.keys() == grads1.keys() and len(grads0) > 0
     for n in grads0:
@@ -62,21 +65,19 @@ def test_the_loss_and_the_gradients_are_those_without_checkpointing(kind):
 @pytest.mark.parametrize("kind,share", [("b8c192nbt-fson-mish-rvgl-bnh", 0.5), ("b4c32", 0.8)])
 def test_the_forward_keeps_fewer_bytes_for_the_backward(kind, share):
     binary, global_ = inputs(config("blueprints", 15, kind), 1)
+    model = model_of(kind, False)
 
     def kept(on):
-        seen, total = set(), [0]
+        sizes = {}
 
         def pack(t):
-            key = (t.untyped_storage().data_ptr(), t.untyped_storage().nbytes())
-            if key not in seen:
-                seen.add(key)
-                total[0] += key[1]
+            sizes[t.untyped_storage().data_ptr()] = t.untyped_storage().nbytes()
             return t
 
-        model = model_of(kind, on)
+        model.set_checkpoint_blocks(on)
         with torch.autograd.graph.saved_tensors_hooks(pack, lambda t: t):
             loss_of(model, binary, global_)
-        return total[0]
+        return sum(sizes.values())
 
     assert kept(True) < share * kept(False)
 
@@ -114,3 +115,17 @@ def test_a_batch_norm_inside_the_blocks_is_refused(kind):
     with pytest.raises(ValueError):
         model.set_checkpoint_blocks(True)
     model.set_checkpoint_blocks(False)
+
+
+def test_the_per_block_compiled_trunk_gives_way_to_checkpointing():
+    # The per-block units call their blocks without checkpointing: with it on, torch.compile takes one graph
+    # (trainloop_helpers.configure_model_for_compile asks supports_per_block_compile), and a model already set to
+    # per-block units refuses it. A small transformer kind of plain blocks, on Go's board (its RoPE is too short for 67).
+    model = Model(dict(modelconfigs.config_of_name["b7c96h3tfrs"]), 19)
+    assert model.supports_per_block_compile()
+    model.set_checkpoint_blocks(True)
+    assert not model.supports_per_block_compile()
+    model.set_checkpoint_blocks(False)
+    model.compile_per_block_trunk = True
+    with pytest.raises(ValueError):
+        model.set_checkpoint_blocks(True)

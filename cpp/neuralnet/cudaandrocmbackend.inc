@@ -3104,9 +3104,9 @@ struct BlockStack {
 
   // The normalisation that the stage before block i can apply for it on the fused trunk, NULL if none.
   const BatchNormLayer* fusedInputNorm(size_t i, const void* maskBuf) const;
-  // The residual blocks (ordinary and global pooling) of this stack and of its nested bottleneck blocks' stacks, added
-  // to total, and those of them that run on the fused trunk (without a mask), added to fused (the engine repository's
-  // abscls-b32u4.1: a nested block's inner blocks run on it too).
+  // KataGame fork (the engine repository's abscls-b32u4.1): the residual blocks (ordinary and global pooling) of this
+  // stack and of its nested bottleneck blocks' stacks, added to total, and those of them that run on the fused trunk
+  // (without a mask), added to fused. A nested block's inner blocks run on the fused trunk too.
   void countFusedBlocks(int& fused, int& total) const;
 
 #if defined(KATAGO_GPU_CUDA) && defined(USE_CUTLASS_FUSED_CONV)
