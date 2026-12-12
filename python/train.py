@@ -125,6 +125,7 @@ if __name__ == "__main__":
     optional_args.add_argument('-use-fp16', help='Use fp16 AMP training (with gradient scaler)', required=False, action='store_true')
     optional_args.add_argument('-use-bf16', help='Use bf16 AMP training (no gradient scaler). Mutually exclusive with -use-fp16', required=False, action='store_true')
     optional_args.add_argument('-no-compile', help='Do not torch.compile', required=False, action='store_true')
+    optional_args.add_argument('-checkpoint-blocks', help='KataGame fork (abscls-b32u4.1): activation checkpointing of the trunk\'s blocks (Model.set_checkpoint_blocks): the backward pass computes each block\'s inside again from its input. The same gradients, less GPU memory, one more forward pass of the trunk a step. For a recipe whose activations do not fit the GPU at its batch. Off by default', required=False, action='store_true')
     optional_args.add_argument('-use-tf32-matmul', help='Reduce float32 precision for speed on some gpus', required=False, action='store_true')
 
     optional_args.add_argument('-epochs-per-export', help='Export model once every this many epochs', type=int, required=False)
@@ -425,6 +426,7 @@ def _main_impl(rank: int, world_size: int, args, multi_gpu_device_ids, readpipes
     use_amp = use_fp16 or use_bf16
     amp_dtype = torch.bfloat16 if use_bf16 else torch.float16
     no_compile = args["no_compile"]
+    checkpoint_blocks = args["checkpoint_blocks"]
     use_tf32_matmul = args["use_tf32_matmul"]
 
     epochs_per_export = args["epochs_per_export"]
@@ -947,6 +949,7 @@ def _main_impl(rank: int, world_size: int, args, multi_gpu_device_ids, readpipes
             if attn_logit_penalty_cap is not None:
                 raw_model.attn_logit_penalty_cap = attn_logit_penalty_cap
                 raw_model.attn_logit_penalty_batch_frac = attn_logit_penalty_batch_frac
+            raw_model.set_checkpoint_blocks(checkpoint_blocks)
             # Applies torch.compile and DDP options.
             # Must run before the optimizer is constructed since it may replace Parameter objects.
             ddp_model = trainloop_helpers.wrap_model_for_training(raw_model, device, world_size, no_compile)
@@ -1071,6 +1074,7 @@ def _main_impl(rank: int, world_size: int, args, multi_gpu_device_ids, readpipes
             if attn_logit_penalty_cap is not None:
                 raw_model.attn_logit_penalty_cap = attn_logit_penalty_cap
                 raw_model.attn_logit_penalty_batch_frac = attn_logit_penalty_batch_frac
+            raw_model.set_checkpoint_blocks(checkpoint_blocks)
             # Applies torch.compile and DDP options.
             # Must run before the optimizer is constructed since it may replace Parameter objects.
             ddp_model = trainloop_helpers.wrap_model_for_training(raw_model, device, world_size, no_compile)
@@ -1234,6 +1238,7 @@ def _main_impl(rank: int, world_size: int, args, multi_gpu_device_ids, readpipes
     logging.info(f"variance_time_loss_scale {variance_time_loss_scale}")
     logging.info(f"main_loss_scale {main_loss_scale}")
     logging.info(f"intermediate_loss_scale {intermediate_loss_scale}")
+    logging.info(f"checkpoint_blocks {checkpoint_blocks}")
     logging.info(f"head_lr_factor {head_lr_factor}")
     logging.info(f"noreg_lr_factor {noreg_lr_factor}")
     logging.info(f"muon_adam_lr_factor {muon_adam_lr_factor}")

@@ -8,6 +8,7 @@ import torch._dynamo
 import torch.nn
 import torch.nn.functional
 import torch.nn.init
+import torch.utils.checkpoint
 import packaging
 import packaging.version
 from dataclasses import dataclass
@@ -3929,6 +3930,10 @@ class Model(torch.nn.Module):
         # regular path.
         self.compile_per_block_trunk = False
 
+        # KataGame fork (the engine repository's abscls-b32u4.1): activation checkpointing of the trunk's blocks
+        # (set_checkpoint_blocks, train.py's -checkpoint-blocks). Off by default.
+        self.checkpoint_blocks = False
+
         if self.trunk_final_rmsnorm:
             spatial = config.get("trunk_rmsnorm_spatial", False)
             cgroup_size = config.get("rmsnorm_spatial_cgroup_size", None) if spatial else None
@@ -3950,7 +3955,7 @@ class Model(torch.nn.Module):
         # them in both sets of heads, as every other head (the engine repository's abscls-b32u4.1): train.py scales
         # the two sets' losses (0.2 and 0.8 for -bnh), so heads in one set alone would get a fraction of their weight
         # in the loss and in the trunk's gradient. The export writes the main set alone.
-        extra_heads = dict(
+        extra_heads: Dict[str, Any] = dict(
             regret_heads=bool(self.config.get("regret_heads", False)),
             swing_heads=bool(self.config.get("swing_heads", False)),
             intrinsic_head=bool(self.config.get("intrinsic_head", False)),
@@ -4031,6 +4036,29 @@ class Model(torch.nn.Module):
 
     def get_norm_kind(self) -> bool:
         return self.norm_kind
+
+    def set_checkpoint_blocks(self, on: bool):
+        """KataGame fork (the engine repository's abscls-b32u4.1): activation checkpointing of the trunk's blocks (Chen
+        et al. 2016, "Training deep nets with sublinear memory cost"; torch.utils.checkpoint, non-reentrant). The
+        forward pass keeps each block's input only, and the backward pass computes the block's inside again from it:
+        the same loss and gradients, less GPU memory, one more forward pass of the trunk. For a trunk whose
+        activations do not fit the GPU at the batch of its recipe (b8c192nbt-fson-mish-rvgl-bnh at batch 64). A kind
+        with a batch norm inside its blocks is refused: computing a block again would update its running statistics
+        twice. The per-block compiled trunk (compile_per_block_trunk) does not checkpoint."""
+        if on and self.norm_kind in ("bnorm", "brenorm", "fixbrenorm"):
+            raise ValueError(f"checkpointing the blocks of a model of norm kind {self.norm_kind} would update its "
+                             "batch norms' running statistics twice")
+        self.checkpoint_blocks = bool(on)
+
+    def _run_block(self, block, out, mask, mask_sum_hw, mask_sum, extra_outputs, block_shared_data):
+        """A trunk block's residual, checkpointed (set_checkpoint_blocks) in a pass that records gradients and no
+        intermediate values (extra_outputs)."""
+        if self.checkpoint_blocks and torch.is_grad_enabled() and extra_outputs is None:
+            return torch.utils.checkpoint.checkpoint(
+                block, out, mask=mask, mask_sum_hw=mask_sum_hw, mask_sum=mask_sum, extra_outputs=None,
+                block_shared_data=block_shared_data, use_reentrant=False)
+        return block(out, mask=mask, mask_sum_hw=mask_sum_hw, mask_sum=mask_sum, extra_outputs=extra_outputs,
+                     block_shared_data=block_shared_data)
 
     def get_has_intermediate_head(self) -> bool:
         return self.has_intermediate_head
@@ -4315,7 +4343,7 @@ class Model(torch.nn.Module):
                         extra_outputs=extra_outputs, block_shared_data=block_shared_data,
                     )
                 else:
-                    residual = block(out, mask=mask, mask_sum_hw=mask_sum_hw, mask_sum=mask_sum, extra_outputs=extra_outputs, block_shared_data=block_shared_data)
+                    residual = self._run_block(block, out, mask, mask_sum_hw, mask_sum, extra_outputs, block_shared_data)
                     if self.use_trunk_channel_gate:
                         out = self._channel_gated_add(out, residual, i, mask, mask_sum_hw)
                     else:
@@ -4376,7 +4404,7 @@ class Model(torch.nn.Module):
                         extra_outputs=extra_outputs, block_shared_data=block_shared_data,
                     )
                 else:
-                    residual = block(out, mask=mask, mask_sum_hw=mask_sum_hw, mask_sum=mask_sum, extra_outputs=extra_outputs, block_shared_data=block_shared_data)
+                    residual = self._run_block(block, out, mask, mask_sum_hw, mask_sum, extra_outputs, block_shared_data)
                     if self.use_trunk_channel_gate:
                         out = self._channel_gated_add(out, residual, i, mask, mask_sum_hw)
                     else:
@@ -4394,7 +4422,7 @@ class Model(torch.nn.Module):
                         extra_outputs=extra_outputs, block_shared_data=block_shared_data,
                     )
                 else:
-                    residual = block(out, mask=mask, mask_sum_hw=mask_sum_hw, mask_sum=mask_sum, extra_outputs=extra_outputs, block_shared_data=block_shared_data)
+                    residual = self._run_block(block, out, mask, mask_sum_hw, mask_sum, extra_outputs, block_shared_data)
                     if self.use_trunk_channel_gate:
                         out = self._channel_gated_add(out, residual, i, mask, mask_sum_hw)
                     else:
