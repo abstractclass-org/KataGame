@@ -27,7 +27,7 @@ from test_loss_gradients import SCALES  # noqa: E402
 from test_npz_reader_batches import assert_equal_batches, config, read, write_rows  # noqa: E402
 
 # Each game with the inputs version and the heads that its runs train.
-GAMES = [("blueprints", 15, "regret,intrinsic"), ("enclosure", 9, "regret,swing"), ("connect4", 9, "regret"),
+GAMES = [("blueprints", 16, "regret,intrinsic"), ("enclosure", 9, "regret,swing"), ("connect4", 9, "regret"),
          ("tak", 14, "regret,swing,intrinsic,ending")]
 LOSS_ARGS = dict(SCALES, disable_optimistic_policy=False, meta_kata_only_soft_policy=False, main_loss_scale=None,
                  intermediate_loss_scale=None)
