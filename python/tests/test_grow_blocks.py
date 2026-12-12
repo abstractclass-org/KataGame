@@ -243,7 +243,7 @@ def test_the_tool_refuses_what_it_cannot_grow():
         grow_blocks.grow(ckpt, 2)
 
 
-def test_the_command_line_and_the_export(tmp_path):
+def test_the_command_line_and_the_export(tmp_path, monkeypatch):
     torch.save(checkpoint(), tmp_path / "old.ckpt")
     script = os.path.join(os.path.dirname(__file__), "..", "grow_blocks.py")
     command = [sys.executable, script, str(tmp_path / "old.ckpt"), str(tmp_path / "new.ckpt"), "-blocks", "2"]
@@ -251,8 +251,10 @@ def test_the_command_line_and_the_export(tmp_path):
     run = subprocess.run(command, capture_output=True, text=True, env=env)
     assert run.returncode == 0, run.stderr
     assert "blocks: 3 -> 5, the new ones rconv4, rconv5" in run.stdout
-    again = subprocess.run(command, capture_output=True, text=True, env=env)
-    assert again.returncode != 0 and "exists: give a new path" in again.stderr
+    # The refusal comes before any load: in this process, without a second start of Python and torch.
+    monkeypatch.setattr(sys, "argv", command[1:])
+    with pytest.raises(SystemExit, match="exists: give a new path"):
+        grow_blocks.main()
     out = torch.load(tmp_path / "new.ckpt", map_location="cpu", weights_only=False)
     lines = export_header(tmp_path / "export", out)
     assert lines[1] == b"25"  # the model version of the inputs version 15, as before

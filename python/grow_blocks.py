@@ -70,8 +70,7 @@ def new_weights(model, first, seed):
         if block.normactconv2.conv.weight.any():
             raise ValueError(f"the second convolution of the new block {i} does not start at 0")
     numbers = range(first, len(model.blocks))
-    return {name: t.clone() for name, t in model.state_dict().items()
-            if any(name.startswith(f"blocks.{i}.") for i in numbers)}
+    return {name: t for name, t in model.state_dict().items() if any(name.startswith(f"blocks.{i}.") for i in numbers)}
 
 
 def grow_optimizer(saved, old_groups, new_groups, weights):
