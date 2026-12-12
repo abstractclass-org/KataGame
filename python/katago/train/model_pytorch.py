@@ -3946,6 +3946,16 @@ class Model(torch.nn.Module):
             self.config,
             self.activation,
         )
+        # KataGame fork: the game's extra heads (modelconfigs.HEADS). A model with an intermediate head (-ih, -bnh) has
+        # them in both sets of heads, as every other head (the engine repository's abscls-b32u4.1): train.py scales
+        # the two sets' losses (0.2 and 0.8 for -bnh), so heads in one set alone would get a fraction of their weight
+        # in the loss and in the trunk's gradient. The export writes the main set alone.
+        extra_heads = dict(
+            regret_heads=bool(self.config.get("regret_heads", False)),
+            swing_heads=bool(self.config.get("swing_heads", False)),
+            intrinsic_head=bool(self.config.get("intrinsic_head", False)),
+            ending_classes=modelconfigs.get_ending_classes(self.config),
+        )
         self.value_head = ValueHead(
             self.c_trunk,
             self.c_v1,
@@ -3955,10 +3965,7 @@ class Model(torch.nn.Module):
             self.config,
             self.activation,
             self.pos_len,
-            regret_heads=bool(self.config.get("regret_heads", False)),
-            swing_heads=bool(self.config.get("swing_heads", False)),
-            intrinsic_head=bool(self.config.get("intrinsic_head", False)),
-            ending_classes=modelconfigs.get_ending_classes(self.config),
+            **extra_heads,
         )
         if self.has_intermediate_head:
             self.norm_intermediate_trunkfinal = NormMask(self.c_trunk, self.config, fixup_use_gamma=False, is_last_batchnorm=True)
@@ -3979,6 +3986,7 @@ class Model(torch.nn.Module):
                 self.config,
                 self.activation,
                 self.pos_len,
+                **extra_heads,
             )
 
     @property
