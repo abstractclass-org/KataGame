@@ -3,7 +3,7 @@
 - The grown network and its SWA network give the old ones' outputs, to the byte.
 - The optimizer loads, with each old weight's momentum at the weight's new position and the new weights' at 0.
 - A training step moves the new blocks' second convolutions first, and the step after it their first ones too.
-- The tool and add_extended_inputs.py give the same checkpoint in either order.
+- The tool and add_extended_inputs.py give the same checkpoint in either order, up to the inputs version 16.
 - b10c128 grows into the kind b14c128, with the parameters that the shape screen counted for it."""
 import copy
 import math
@@ -104,8 +104,9 @@ def assert_equal_checkpoints(a, b):
         assert a == b
 
 
-def test_the_grown_networks_give_the_same_outputs_to_the_byte():
-    ckpt = checkpoint()
+@pytest.mark.parametrize("inputs_version", [15, 16])  # bpj5's, and the version that adds the far reach planes
+def test_the_grown_networks_give_the_same_outputs_to_the_byte(inputs_version):
+    ckpt = checkpoint(inputs_version)
     olds = networks(ckpt)
     grow_blocks.grow(ckpt, 2)
     rows = inputs(ckpt["config"], 3)
@@ -198,12 +199,13 @@ def test_the_new_blocks_learn():
     assert all(moved(n) for n in start if n.startswith(("blocks.3.", "blocks.4.")))
 
 
-def test_the_tool_and_the_inputs_conversion_give_one_checkpoint_in_either_order():
-    grown_first, inputs_first = checkpoint(14), checkpoint(14)
+@pytest.mark.parametrize("before, after", [(14, 15), (15, 16)])  # 15 to 16: bpj5's next conversion
+def test_the_tool_and_the_inputs_conversion_give_one_checkpoint_in_either_order(before, after):
+    grown_first, inputs_first = checkpoint(before), checkpoint(before)
     assert_equal_checkpoints(grown_first, inputs_first)
     grow_blocks.grow(grown_first, 2, seed=7)
-    add_extended_inputs.convert(grown_first, 15)
-    add_extended_inputs.convert(inputs_first, 15)
+    add_extended_inputs.convert(grown_first, after)
+    add_extended_inputs.convert(inputs_first, after)
     grow_blocks.grow(inputs_first, 2, seed=7)
     assert_equal_checkpoints(grown_first, inputs_first)
 
