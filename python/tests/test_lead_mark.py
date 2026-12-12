@@ -42,10 +42,11 @@ def exported(tmp_path, ckpt, **flags):
     return (tmp_path / "out" / "model.bin").read_bytes()
 
 
-def test_the_flag_alone_changes_option_g_and_nothing_else(tmp_path):
+@pytest.mark.parametrize("float16", [False, True])
+def test_the_flag_alone_changes_option_g_and_nothing_else(tmp_path, float16):
     ckpt = checkpoint(lead_loss=3.5)
-    plain = exported(tmp_path / "plain", ckpt).split(b"\n", OPTION_G + 1)
-    marked = exported(tmp_path / "marked", ckpt, lead_trained=True).split(b"\n", OPTION_G + 1)
+    plain = exported(tmp_path / "plain", ckpt, float16=float16).split(b"\n", OPTION_G + 1)
+    marked = exported(tmp_path / "marked", ckpt, lead_trained=True, float16=float16).split(b"\n", OPTION_G + 1)
     assert plain[OPTION_G] == b"0" and marked[OPTION_G] == b"1"
     assert plain[:OPTION_G] == marked[:OPTION_G] and plain[OPTION_G + 1] == marked[OPTION_G + 1]
 

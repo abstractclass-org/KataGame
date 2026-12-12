@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace TakProtocol {
   // The base settings (an analysis config's text, e.g. configs/analysis_tak.cfg with any overrides appended) and the
@@ -27,6 +28,9 @@ namespace TakProtocol {
   void modelReader(size_t len, const std::string& sha256, const std::function<size_t(size_t, char*, size_t)>& read);
   // One request (a JSON object, as text) -> its reply (a JSON object on one line, no newline).
   std::string handle(const std::string& request);
+  // The settings of the last load_model that no part of the load read: a typo, or a setting of another command. Empty
+  // before the first load.
+  std::vector<std::string> unusedSettings();
 }
 
 #endif  // COMMAND_TAKPROTOCOL_H_

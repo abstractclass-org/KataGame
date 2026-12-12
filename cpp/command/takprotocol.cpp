@@ -1055,6 +1055,9 @@ bool valuesCross(double low, double high) {
 // Each check's searches have a new object with a constant seed, so the analysis's search keeps its state. They use the
 // analysis's settings with no noise (PlayUtils::getWhiteScoreValues, as self-play). So the answer depends on the
 // position, the network and the settings alone. The evaluations go through the shared cache, whose keys hold the komi.
+// Each query clears the analysis tree after ending any slices, so default reply tests cannot expose tree reuse.
+// The protocol has no pondering request, but its optional search-value cache must stay separate too.
+// With the default single thread and no noise, the seed changes only bookkeeping hashes and mutex indices, not values.
 bool findsEvenKomi(const Game& g) {
   SearchParams p = E.params;
   p.wideRootNoise = 0.0;
@@ -1326,6 +1329,10 @@ json handleJson(const string& text) {
 void TakProtocol::setup(const string& configText, const string& build) {
   P.baseConfig = configText;
   P.build = build;
+}
+
+vector<string> TakProtocol::unusedSettings() {
+  return E.cfg == nullptr ? vector<string>() : E.cfg->unusedKeys();
 }
 
 char* TakProtocol::modelBuffer(size_t len) {
