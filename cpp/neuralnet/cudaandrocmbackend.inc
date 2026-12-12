@@ -3104,8 +3104,10 @@ struct BlockStack {
 
   // The normalisation that the stage before block i can apply for it on the fused trunk, NULL if none.
   const BatchNormLayer* fusedInputNorm(size_t i, const void* maskBuf) const;
-  // Whether any block runs on the fused trunk (without a mask).
-  bool anyBlockFused() const;
+  // The residual blocks (ordinary and global pooling) of this stack and of its nested bottleneck blocks' stacks, added
+  // to total, and those of them that run on the fused trunk (without a mask), added to fused (the engine repository's
+  // abscls-b32u4.1: a nested block's inner blocks run on it too).
+  void countFusedBlocks(int& fused, int& total) const;
 
 #if defined(KATAGO_GPU_CUDA) && defined(USE_CUTLASS_FUSED_CONV)
   // KataGame fork (2026-11-10, abscls-jtbd), the FP8 trunk (enclosureFp8TrunkRequested). Whether every block runs on
@@ -4698,15 +4700,21 @@ const BatchNormLayer* BlockStack::fusedInputNorm(size_t i, const void* maskBuf) 
   return NULL;
 }
 
-bool BlockStack::anyBlockFused() const {
+void BlockStack::countFusedBlocks(int& fused, int& total) const {
   for(const auto& block: blocks) {
-    if(block.first == ORDINARY_BLOCK_KIND && ((const ResidualBlock*)block.second.get())->trunkConv1 != nullptr)
-      return true;
-    if(block.first == GLOBAL_POOLING_BLOCK_KIND
-       && ((const GlobalPoolingResidualBlock*)block.second.get())->trunkFinalConv != nullptr)
-      return true;
+    if(block.first == ORDINARY_BLOCK_KIND) {
+      total++;
+      if(((const ResidualBlock*)block.second.get())->trunkConv1 != nullptr)
+        fused++;
+    }
+    else if(block.first == GLOBAL_POOLING_BLOCK_KIND) {
+      total++;
+      if(((const GlobalPoolingResidualBlock*)block.second.get())->trunkFinalConv != nullptr)
+        fused++;
+    }
+    else if(block.first == NESTED_BOTTLENECK_BLOCK_KIND)
+      ((const NestedBottleneckResidualBlock*)block.second.get())->blocks.countFusedBlocks(fused,total);
   }
-  return false;
 }
 
 // KataGame fork (2026-11-10, abscls-jtbd): the FP8 trunk's BlockStack members (see their declarations).
@@ -6694,10 +6702,22 @@ struct ComputeHandle {
       cudaHandles.get(), &(loadedModel->modelDesc), maxBatchSize,
       nnXLen, nnYLen, inputsUseNHWC, useFP16, useNHWC
     );
-    if(cudaHandles->fusedTrunkEnabled && !model->trunk->blocks.anyBlockFused() && logger != NULL)
-      logger->write(
-        "WARNING: Cuda backend: ENCLOSURE_FUSED_TRUNK=1 but no block of this network can run on the fused trunk (it "
-        "needs ReLU normalisations and 3x3 convolutions without dilation, of channels multiples of 8): the trunk runs unfused");
+    // KataGame fork (the engine repository's abscls-b32u4.1): the count includes the inner blocks of nested bottleneck
+    // blocks, which run on the fused trunk too. Before, a network of nested blocks alone (b8c192nbt) was said to run
+    // unfused while its inner blocks ran fused.
+    if(cudaHandles->fusedTrunkEnabled && logger != NULL) {
+      int fused = 0, total = 0;
+      model->trunk->blocks.countFusedBlocks(fused,total);
+      if(fused == 0)
+        logger->write(
+          "WARNING: Cuda backend: ENCLOSURE_FUSED_TRUNK=1 but no block of this network can run on the fused trunk (it "
+          "needs ReLU normalisations and 3x3 convolutions without dilation, of channels multiples of 8): the trunk runs unfused");
+      else
+        logger->write(Global::strprintf(
+          "Cuda backend: the fused trunk (ENCLOSURE_FUSED_TRUNK) takes %d of the network's %d residual blocks, the inner "
+          "blocks of nested bottleneck blocks included%s", fused, total,
+          requireExactNNLen ? "" : " (they run fused only on boards of the network's size, without a mask)"));
+    }
     scratch = std::make_unique<ScratchBuffers>(maxBatchSize, nnXLen, nnYLen, useFP16);
     buffers = std::make_unique<Buffers>(cudaHandles.get(), *model, *scratch);
 
