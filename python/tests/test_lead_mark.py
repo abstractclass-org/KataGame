@@ -51,6 +51,16 @@ def test_the_flag_alone_changes_option_g_and_nothing_else(tmp_path, float16):
     assert plain[:OPTION_G] == marked[:OPTION_G] and plain[OPTION_G + 1] == marked[OPTION_G + 1]
 
 
+@pytest.mark.parametrize("inputs_version, model_version", [(15, b"25"), (16, b"26")])
+def test_the_inputs_versions_15_and_16_take_the_flag(tmp_path, inputs_version, model_version):
+    """The guard reads the file's model version, which the inputs' version gives (Blueprints' 15 and 16)."""
+    from test_extended_inputs import checkpoint as blueprints_checkpoint
+    ckpt = blueprints_checkpoint(inputs_version)
+    ckpt["running_metrics"] = {"sums": {"leadloss_sum": 3.5}, "weights": {"leadloss_sum": 1.0}}
+    lines = exported(tmp_path, ckpt, lead_trained=True).split(b"\n", OPTION_G + 1)
+    assert lines[1] == model_version and lines[OPTION_G] == b"1"
+
+
 @pytest.mark.parametrize("lead_loss", [None, 0.0, float("nan")])
 def test_a_checkpoint_without_a_lead_loss_is_refused(tmp_path, lead_loss):
     with pytest.raises(Exception, match="no lead targets"):
