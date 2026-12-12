@@ -2285,3 +2285,14 @@ hybrid3l8d256 = {
     "transformer_ffn_channels":768,
 }
 config_of_name["hybrid3l8d256"] = hybrid3l8d256
+
+
+# KataGame fork (2026-12-12, the engine repository's abscls-ra93.10): b10c128 with four more residual blocks at its end.
+# grow_blocks.py gives a checkpoint of b10c128 this shape with the same outputs. So the global pooling stays in
+# b10c128's blocks 5 and 8 (KataGo's b15c192 has it in blocks 7 and 12). The shape screen of 2026-12-11 timed it as
+# reg14c128m128.
+b14c128 = {
+    **b10c128,
+    "block_kind": b10c128["block_kind"] + [[f"rconv{i}","regular"] for i in range(11,15)],
+}
+config_of_name["b14c128"] = b14c128

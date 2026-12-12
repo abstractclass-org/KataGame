@@ -1014,6 +1014,11 @@ with its window's rows written again as V16 (Blueprints: the engine repository's
 a plain multiplier puts in points: the score mean, the lead and the TD scores. These outputs keep their values in
 points. Training moves the score's standard deviation and the score belief.
 
+`python/grow_blocks.py CHECKPOINT OUT -blocks N` gives a checkpoint N more residual blocks at the end of its trunk, in
+the model, the SWA model and the optimizer's state. A fixup network's new block starts with its second convolution at 0,
+so the grown network computes what it did until training moves the new blocks. b10c128 with 4 more blocks is the kind
+`b14c128`. This and `add_extended_inputs.py` give the same checkpoint in either order.
+
 | Member | Meaning | Enclosure (`games/enclosure.py`) | Connect-4 (`games/connect4.py`) |
 |---|---|---|---|
 | `NAME`, `MAX_BOARD_LEN`, `POLICY_CHANNELS`, `NUM_SPATIAL_INPUTS`, `NUM_GLOBAL_INPUTS`, `SYMMETRIES`, `TARGETS`, `SCORE_SCALE`, `GAME_LENGTH` | As in C++. `MAX_BOARD_LEN` is the trainer's `pos_len` (the model refuses another), and the score distribution's bins are `SCORE_SCALE` points wide. | As in C++ | As in C++ |
