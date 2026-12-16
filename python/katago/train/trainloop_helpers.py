@@ -393,13 +393,23 @@ class GnormWatcher:
     The magnitude signal matters: in the dynamo-DDPOptimizer + flex-attention
     gradient-corruption bug, gradients are finite but too large.
 
+    The start-up is the batches before the first good batch. Its nonfinite
+    batches are GradScaler's calibration: the scale starts at 65,536 and halves
+    at each batch whose gradients overflow, until they fit (15 halvings for a
+    new b8c192nbt, about 8 for bpj5's trained b10c128). They must not
+    false-positive.
+
     Triggers:
     - consecutive: >= consecutive_warn_threshold bad batches in a row, armed
-      only after the first good batch. GradScaler calibration produces an
-      unbroken nonfinite run from the very first batch and must not false-positive.
+      only after the start-up.
     - startup: no good batch at all within the first startup_good_limit
       observations. Calibration runs end long before that.
     - rate: >= rate_warn_fraction of the last rate_window batches bad.
+      KataGame fork (abscls-b32u4.7): the window leaves out the start-up's
+      nonfinite batches, as the consecutive trigger does. A new model's start
+      halted on them: 15 overflows and 19 extreme norms in its first 100
+      batches. Every extreme norm counts, and so does every nonfinite batch
+      after the start-up.
     - KataGame fork (abscls-8mbo): the fp16 gradient scaler's scale below
       grad_scale_floor (None: no floor). The scaler halves its scale at each
       batch whose gradients are nonfinite, and doubles it only after 2000
@@ -448,6 +458,7 @@ class GnormWatcher:
         self.total_bad = 0
         self.total_nonfinite = 0
         self.total_extreme = 0
+        self.startup_nonfinite = 0  # the nonfinite batches before the first good one, out of the rate window
         self.seen_good = False
         self.observations_at_last_warning = None
 
@@ -476,28 +487,39 @@ class GnormWatcher:
             and gnorm > self.extreme_cap_factor * gnorm_cap
         )
         bad = nonfinite or extreme
+        startup_overflow = nonfinite and not self.seen_good
         self.total_observed += 1
         if bad:
             self.total_bad += 1
             if nonfinite:
                 self.total_nonfinite += 1
+                if startup_overflow:
+                    self.startup_nonfinite += 1
             else:
                 self.total_extreme += 1
             self.consecutive_bad += 1
             self.max_consecutive_bad = max(self.max_consecutive_bad, self.consecutive_bad)
         else:
+            if not self.seen_good and self.startup_nonfinite:
+                logging.info(
+                    f"GNORM WATCHER: batch {self.total_observed} is the first good one. The {self.startup_nonfinite} "
+                    f"nonfinite batches before it, the gradient scaler's start-up, are not in the share of bad batches."
+                )
             self.consecutive_bad = 0
             self.seen_good = True
 
-        if len(self.window) < self.rate_window:
-            self.window.append(1 if bad else 0)
-        else:
-            self.window[self.window_pos] = 1 if bad else 0
-            self.window_pos = (self.window_pos + 1) % self.rate_window
+        if not startup_overflow:
+            if len(self.window) < self.rate_window:
+                self.window.append(1 if bad else 0)
+            else:
+                self.window[self.window_pos] = 1 if bad else 0
+                self.window_pos = (self.window_pos + 1) % self.rate_window
 
         detail = (
             f"({self.total_nonfinite} nonfinite + {self.total_extreme} extreme "
             f"(>{self.extreme_cap_factor:g}x the clip cap) out of {self.total_observed} batches"
+            + (f", {self.startup_nonfinite} nonfinite in the gradient scaler's start-up"
+               if self.startup_nonfinite else "")
             + (f" latest gnorm {gnorm:.4g} vs cap {gnorm_cap:.4g}" if extreme else "")
             + ")"
         )
