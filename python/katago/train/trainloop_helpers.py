@@ -393,23 +393,19 @@ class GnormWatcher:
     The magnitude signal matters: in the dynamo-DDPOptimizer + flex-attention
     gradient-corruption bug, gradients are finite but too large.
 
-    The start-up is the batches before the first good batch. Its nonfinite
-    batches are GradScaler's calibration: the scale starts at 65,536 and halves
-    at each batch whose gradients overflow, until they fit (15 halvings for a
-    new b8c192nbt, about 8 for bpj5's trained b10c128). They must not
-    false-positive.
+    The start-up is the batches before the first good batch. GradScaler starts
+    at a scale of 65,536 and halves it at each batch whose gradients overflow.
+    The watcher excludes the start-up's nonfinite batches from the rate window
+    so that this calibration does not cause a false positive.
 
     Triggers:
     - consecutive: >= consecutive_warn_threshold bad batches in a row, armed
       only after the start-up.
     - startup: no good batch at all within the first startup_good_limit
       observations. Calibration runs end long before that.
-    - rate: >= rate_warn_fraction of the last rate_window batches bad.
-      KataGame fork (abscls-b32u4.7): the window leaves out the start-up's
-      nonfinite batches, as the consecutive trigger does. A new model's start
-      halted on them: 15 overflows and 19 extreme norms in its first 100
-      batches. Every extreme norm counts, and so does every nonfinite batch
-      after the start-up.
+    - rate: >= rate_warn_fraction of the last rate_window counted batches bad.
+      KataGame fork (abscls-b32u4.7): every extreme norm counts, including during
+      the start-up. Every nonfinite batch after the start-up counts too.
     - KataGame fork (abscls-8mbo): the fp16 gradient scaler's scale below
       grad_scale_floor (None: no floor). The scaler halves its scale at each
       batch whose gradients are nonfinite, and doubles it only after 2000

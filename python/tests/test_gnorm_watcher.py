@@ -4,12 +4,10 @@
 GradScaler starts at a scale of 65,536 and halves it at each batch whose gradients overflow, until they fit. These
 overflows are the scaler's start-up, not a fault of the run. The watcher's start-up ends at its first good batch: a
 finite gradient norm at most 50 times the clip cap. The triggers of bad batches in a row and of a share of the last
-100 batches leave out the nonfinite batches of the start-up. Every extreme norm counts, and so does every nonfinite
+100 batches leave out the nonfinite batches of the start-up. The share counts every extreme norm and every nonfinite
 batch after the start-up."""
 import os
 import sys
-
-import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from katago.train.trainloop_helpers import GnormWatcherError, GnormWatcher  # noqa: E402
@@ -84,11 +82,10 @@ def test_the_start_up_ends_at_the_first_good_batch_not_at_the_first_finite_one()
     # A new model whose norms are still extreme after its first finite batches: the scaler halves the scale again
     # among them. Every overflow before the first good batch is the start-up's.
     watcher = new_model_watcher()
-    norms = [NONFINITE] * 10 + [EXTREME] * 3 + [NONFINITE] * 2 + [EXTREME] * 10 + [GOOD] * 100
+    norms = [NONFINITE] * 10 + [EXTREME] * 3 + [NONFINITE] * 2 + [EXTREME] * 10 + [GOOD] * 100 + [NONFINITE]
     assert first_halt(watcher, norms) == (None, None)
-    assert (watcher.total_nonfinite, watcher.startup_nonfinite) == (12, 12)
-    assert first_halt(watcher, [NONFINITE]) == (None, None)
     assert (watcher.total_nonfinite, watcher.startup_nonfinite) == (13, 12)
+    assert sum(watcher.window) == 1
 
 
 # --- The triggers of bad batches in a row and of a start-up with no good batch, as before abscls-b32u4.7 ---
@@ -112,6 +109,9 @@ def test_a_start_up_with_no_good_batch_halts_at_its_30th_batch():
     assert halt == 29
 
 
-def test_the_watcher_only_warns_without_halting(monkeypatch):
+def test_the_watcher_only_warns_without_halting(monkeypatch, caplog):
     monkeypatch.setenv("KATAGO_GNORM_WATCHER_HALT", "0")
     assert first_halt(new_model_watcher(), [NONFINITE] * 15 + [EXTREME] * 20) == (None, None)
+    assert any(record.levelname == "WARNING"
+               and "GNORM WATCHER: no healthy gradient norm in the first 30 batches" in record.getMessage()
+               for record in caplog.records)
