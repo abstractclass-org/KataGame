@@ -12,7 +12,8 @@
 // - The random numbers: GameInitializer's new games, draw for draw, against KataGo's order of the random numbers (the
 //   size, the rules, the game's draw, then the komi), as testkomi's stream: with the setting's default, the game's
 //   draw takes no random number, as in a game that draws nothing; with a draw, it takes one.
-// - A fork of a game that started with other counts, and a start from such a position, keep their reserves.
+// - Invalid shares are refused when the config loads. A fork or a start from a position keeps its reserves while
+//   the draw is enabled, including a standard empty position.
 //
 // It names Tak, so it builds against Tak's build only, from katagame/cpp in WSL:
 //   TESTS=tak/testreservedraw bash tests/enclosure/build.sh BUILD_DIR OUT_DIR
@@ -222,34 +223,51 @@ void checkStream(bool withDraw) {
          withDraw ? "with the draw's" : "at the default, with none for the draw", differ, drawn);
 }
 
-// A fork of a position of other counts, and a start from one, keep the position's reserves.
+void checkConfigErrors() {
+  for(const char* value : {"1", "1,1", "1,1,1,1", "1,-1,1", "0,0,0", "1e308,1e308,1e308"}) {
+    istringstream in(string("blackStonesShortRelProbs = ") + value + "\n");
+    ConfigParser cfg(in);
+    bool refused = false;
+    try {
+      Setup::initializeSession(cfg);
+    } catch(const IOError& error) {
+      refused = string(error.what()).find("blackStonesShortRelProbs") != string::npos;
+    }
+    check(refused, string("invalid shares are refused when the config loads: ") + value);
+  }
+}
+
+// A fork or a start from a position keeps its reserves even when new games draw Black two stones short.
 void checkForksAndStarts() {
   istringstream in("koRules = SIMPLE\nscoringRules = AREA\ntaxRules = NONE\nmultiStoneSuicideLegals = false\n"
                    "hasButtons = false\nbSizes = 6\nbSizeRelProbs = 1\nkomiMean = 2\n");
   ConfigParser cfg(in);
   Logger logger(nullptr, false, false, false, false);
   GameInitializer gameInit(cfg, logger, "testreservedraw forks");
-  tak::Position p;
   string why;
-  check(GameRules::parse_position("x6/x6/x2,1,x3/x6/x3,2,x2/x6 1 3 0 Flats2=28", p, why), why);
-  Board board(6, 6);
-  board.setPosition(p);
-  const BoardHistory hist(board, P_BLACK, Rules(), 0);
-  const InitialPosition fork(board, hist, P_BLACK, true, false, false, 1.0);
-  Sgf::PositionSample start;
-  start.board = board;
-  start.nextPla = P_BLACK;
-  start.initialTurnNumber = p.ply;
-  start.hintLoc = Board::NULL_LOC;
-  start.weight = 1.0;
-  for(int i = 0; i < 200; i++) {
-    const Drawn forked = drawGame(gameInit, &fork, NULL);
-    const Drawn started = drawGame(gameInit, NULL, &start);
-    for(const Drawn* d : {&forked, &started})
-      check(d->board.pos.startStones[1] == 28 && d->board.pos.stones[1] == 27 &&
-              GameRules::position_text(d->board.pos) == GameRules::position_text(p),
-            string(d == &forked ? "a fork" : "a start from a position") + " keeps Black's 28 stones: " +
-              GameRules::position_text(d->board.pos));
+  for(const char* text : {"x6/x6/x2,1,x3/x6/x3,2,x2/x6 1 3 0 Flats2=28",
+                         "x6/x6/x6/x6/x6/x6 1 1 0 Flats2=29", "x6/x6/x6/x6/x6/x6 1 1 0"}) {
+    tak::Position p;
+    check(GameRules::parse_position(text, p, why), why);
+    Board board(6, 6);
+    board.setPosition(p);
+    const BoardHistory hist(board, P_BLACK, Rules(), 0);
+    const InitialPosition fork(board, hist, P_BLACK, true, false, false, 1.0);
+    Sgf::PositionSample start;
+    start.board = board;
+    start.nextPla = P_BLACK;
+    start.initialTurnNumber = p.ply;
+    start.hintLoc = Board::NULL_LOC;
+    start.weight = 1.0;
+    for(int i = 0; i < 200; i++) {
+      const Drawn forked = drawGame(gameInit, &fork, NULL);
+      const Drawn started = drawGame(gameInit, NULL, &start);
+      for(const Drawn* d : {&forked, &started})
+        check(GameRules::position_text(d->board.pos) == GameRules::position_text(p) &&
+                d->board.pos.stones[0] == p.stones[0] && d->board.pos.stones[1] == p.stones[1] &&
+                d->board.pos.capstones[0] == p.capstones[0] && d->board.pos.capstones[1] == p.capstones[1],
+              string(d == &forked ? "a fork" : "a start from a position") + " keeps its reserves: " + text);
+    }
   }
 }
 
@@ -261,12 +279,13 @@ int main(int argc, char** argv) {
     return 2;
   }
   Board::initHash();
+  checkConfigErrors();
   string why;
-  check(GameRules::set_setting("blackStonesShortRelProbs", "1", why), why);
+  check(GameRules::set_setting("blackStonesShortRelProbs", "1,0,0", why), why);
   checkStream(false);
   check(GameRules::set_setting("blackStonesShortRelProbs", "8,1,1", why), why);
   checkStream(true);
-  check(GameRules::set_setting("blackStonesShortRelProbs", "1", why), why);
+  check(GameRules::set_setting("blackStonesShortRelProbs", "0,0,1", why), why);
   checkForksAndStarts();
   ConfigParser cfg(argv[1]);
   Setup::initializeSession(cfg);

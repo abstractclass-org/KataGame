@@ -77,6 +77,15 @@ void notation() {
   GameRules::new_game(6, 6, standard);
   expect(GameRules::position_text(standard) == "x6/x6/x6/x6/x6/x6 1 1 0", "a standard start has four fields");
   expect(!(GameRules::hash(p) == GameRules::hash(standard)), "Black two short has its own hash");
+  vector<Position> starts = {standard};
+  for(const char* tag : {"Flats1=29", "Flats2=28", "Caps1=2", "Caps2=0"}) {
+    const Position other = parsed(string("x6/x6/x6/x6/x6/x6 1 1 0 ") + tag);
+    for(const Position& before : starts)
+      expect(!(GameRules::hash(other) == GameRules::hash(before)) &&
+               GameRules::position_text(other) != GameRules::position_text(before),
+             string("a change to each starting count has its own hash and text: ") + tag);
+    starts.push_back(other);
+  }
   // Each tag, in any case and order, and a count that restates the standard one; the text names only what differs,
   // in the tags' order.
   p = parsed("x5/x5/x5/x5/x5 1 1 0 caps2=0,FLATS1=21,Caps1=2,flats2=19");
@@ -106,6 +115,7 @@ void notation() {
     "x5/x5/x5/x5/x5 1 1 0 Flats2=19,flats2=18",  // twice
     "x5/x5/x5/x5/x5 1 1 0 Flats2=19,",           // an empty part
     "x5/x5/x5/x5/x5 1 1 0 Flats2=0",             // the opening places one of Black's stones
+    "x5/x5/x5/x5/x5 1 1 0 Flats1=0",             // the opening places one of White's stones
     "x8/x8/x8/x8/x8/x8/x8/x8 1 1 0 Flats1=75",   // 129 pieces together
     "x5/x5/x5/x5/x5 1 1 Flats2=19",              // the counts come after the draw clock
     "x5/x5/x5/x5/1,2,x3 1 2 0 Flats2=0",         // no stone for Black
@@ -115,6 +125,10 @@ void notation() {
     expect(!GameRules::parse_position(text, q, why) && !why.empty(), string("refused: ") + text);
   expect(GameRules::parse_position("x8/x8/x8/x8/x8/x8/x8/x8 1 1 0 Flats1=74", q, why) && q.startStones[0] == 74,
          "128 pieces together");
+  for(const char* text : {"x5/x5/x5/x5/x5 1 1 0  -,-,-,-,-",
+                         "x5/x5/x5/x5/x5 1 1 0 Flats2=19  -,-,-,-,-",
+                         "x5/x5/x5/x5/x5 1 1 0 Flats2=19 -,-,-,-,- extra"})
+    expect(!GameRules::parse_state(text, q, why) && !why.empty(), string("refused state: ") + text);
   // Under the double black stack, Black starts with two stones at least.
   tak::opening = tak::DOUBLE_BLACK_STACK;
   expect(!GameRules::parse_position("x5/x5/x5/x5/x5 1 1 0 Flats2=1", q, why), "one black stone under the stack");
@@ -149,6 +163,11 @@ void rules() {
          "Black's empty reserve ends the game by the flat count, a tie");
   expect(GameRules::position_text(p) == "x4,1/x3,1,x/2,x,1,x2/x,2,x3/2,x4 1 4 0 Flats2=3,Caps2=0",
          "the end's text keeps the counts: " + GameRules::position_text(p));
+  Position back;
+  string why;
+  expect(GameRules::parse_state(GameRules::state_text(p), back, why) &&
+           GameRules::state_text(back) == GameRules::state_text(p) && GameRules::hash(back) == GameRules::hash(p),
+         "a state with starting counts and move history reads back");
 }
 
 // A game of random legal moves from start, at most plies long; f(position) at each position.
@@ -214,17 +233,31 @@ void draws() {
   GameRules::new_game(6, 6, p);
   GameRules::draw_start(p, counting);
   expect(calls == 0 && tak::standard_start(p), "the default draws nothing and takes no random number");
-  expect(GameRules::set_setting("blackStonesShortRelProbs", "1", why), "one entry: " + why);
+  expect(GameRules::set_setting("blackStonesShortRelProbs", "1,0,0", why), "the default: " + why);
   GameRules::draw_start(p, counting);
-  expect(calls == 0 && tak::standard_start(p), "one entry draws nothing and takes no random number");
+  expect(calls == 0 && tak::standard_start(p), "the default setting draws nothing and takes no random number");
   // The setting's errors.
-  for(const char* value : {"", "a", "-1", "2,-1", "0,0", "1,,1", "1,inf", "nan", "1 1", "1,1,1,1,1,1,1,1,1,1"})
+  for(const char* value : {"", "a", "1", "1,1", "1,1,1,1", "2,-1,1", "0,0,0", "1,,1", "1,inf,1", "nan,1,1",
+                           "1 1,1,1", "1e308,1e308,1e308"})
     expect(!GameRules::set_setting("blackStonesShortRelProbs", value, why) && !why.empty(),
            string("refused: blackStonesShortRelProbs = ") + value);
-  expect(GameRules::set_setting("blackStonesShortRelProbs", "0,0,0,0,0,0,0,0,1", why), "8 stones short: " + why);
-  GameRules::new_game(3, 3, p);
-  GameRules::draw_start(p, counting);
-  expect(p.startStones[1] == 2 && p.stones[1] == 2 && calls == 1, "8 stones short on 3 x 3 leaves Black two");
+  for(int opening : {tak::SWAP, tak::DOUBLE_BLACK_STACK}) {
+    tak::opening = opening;
+    for(int size = tak::MIN_LEN; size <= tak::MAX_LEN; size++)
+      for(int shortBy = 0; shortBy < 3; shortBy++) {
+        expect(GameRules::set_setting("blackStonesShortRelProbs",
+                                      shortBy == 0 ? "1,0,0" : shortBy == 1 ? "0,1,0" : "0,0,1", why), why);
+        GameRules::new_game(size, size, p);
+        GameRules::draw_start(p, counting);
+        const int pieces = p.startStones[0] + p.startStones[1] + p.startCapstones[0] + p.startCapstones[1];
+        Position back;
+        expect(p.stones[1] == tak::STONES[size] - shortBy && p.stones[0] >= 1 &&
+                 p.stones[1] >= (opening == tak::DOUBLE_BLACK_STACK ? 2 : 1) && pieces <= tak::MAX_PIECES &&
+                 GameRules::parse_position(GameRules::position_text(p), back, why),
+               "every drawn start fits the limits under both openings on " + to_string(size) + " x " + to_string(size));
+      }
+  }
+  tak::opening = tak::SWAP;
 
   expect(GameRules::set_setting("blackStonesShortRelProbs", "8, 1, 1", why), "8, 1, 1: " + why);
   const double shares[3] = {0.8, 0.1, 0.1};
@@ -282,7 +315,7 @@ void draws() {
            string("the draw leaves the start ") + text);
   }
   expect(calls == 0, "no random number for a start that the draw leaves");
-  expect(GameRules::set_setting("blackStonesShortRelProbs", "1", why), "back to the default: " + why);
+  expect(GameRules::set_setting("blackStonesShortRelProbs", "1,0,0", why), "back to the default: " + why);
 }
 
 void statistics() {

@@ -88,9 +88,6 @@ constexpr int CAPSTONES[9] = {0, 0, 0, 0, 0, 1, 1, 2, 2};
 // The most pieces of both players together at the start: a stack's colours fill two words (Position::top, rest).
 // 8 x 8's standard pieces are 104.
 constexpr int MAX_PIECES = 128;
-// The draw of Black's starting stones in self-play (GameRules::draw_start): at most so many stones short, so that Black
-// keeps 2 stones on every board, as the double black stack's first ply needs.
-constexpr int MAX_STONES_SHORT = 8;
 
 enum Kind { FLAT = 0, WALL = 1, CAP = 2 };  // also the placements' channels
 enum End : int8_t { ONGOING = 0, ROAD, FLATS, FIFTY };
@@ -110,8 +107,8 @@ constexpr const char* COUNT_TAGS[4] = {"Flats1", "Flats2", "Caps1", "Caps2"};
 inline int opening = SWAP;
 // The setting blackStonesShortRelProbs, for the whole process (GameRules::SETTINGS): entry k is the relative
 // probability that a new game of self-play starts Black k stones short of the standard count (GameRules::draw_start).
-// One entry, the default, draws nothing.
-inline std::vector<double> black_stones_short = {1.0};
+// The default draws nothing.
+inline std::vector<double> black_stones_short = {1.0, 0.0, 0.0};
 
 constexpr int point(int x, int y) { return y * MAX_LEN + x; }
 constexpr uint64_t bit(int i) { return uint64_t(1) << i; }
@@ -211,10 +208,6 @@ inline bool standard_start(const Position& p) {
     if(p.startStones[c] != STONES[p.size] || p.startCapstones[c] != CAPSTONES[p.size])
       return false;
   return true;
-}
-// The player's pieces on the board: its starting counts less its reserve.
-inline int pieces_on_board(const Position& p, int player) {
-  return p.startStones[player] + p.startCapstones[player] - p.stones[player] - p.capstones[player];
 }
 inline uint64_t occupied(const Position& p) { return p.owner[0] | p.owner[1]; }
 inline int kind_at(const Position& p, int i) { return (p.walls & bit(i)) ? WALL : (p.caps & bit(i)) ? CAP : FLAT; }
@@ -1092,7 +1085,7 @@ struct GameRules {
 
   // The game's settings: opening, swap (the default) or double black stack (PTN's Opening tag); and
   // blackStonesShortRelProbs, self-play's draw of Black's starting stones (draw_start): relative probabilities, with
-  // commas between them, of 0, 1, 2 and up to MAX_STONES_SHORT stones short. "1", the default, draws nothing.
+  // commas between them, of 0, 1 and 2 stones short. "1,0,0", the default, draws nothing.
   static constexpr std::array<const char*, 2> SETTINGS = {"opening", "blackStonesShortRelProbs"};
   static bool set_setting(const std::string& name, const std::string& value, std::string& why) {
     if(name == SETTINGS[1])
@@ -1114,8 +1107,8 @@ struct GameRules {
     why = "opening is swap or double black stack, not \"" + value + "\"";
     return false;
   }
-  // Reads blackStonesShortRelProbs: 1 to MAX_STONES_SHORT + 1 numbers of 0 or more, with commas between them, whose sum
-  // is more than 0.
+  // Reads blackStonesShortRelProbs: three finite numbers of 0 or more, with commas between them, whose finite sum is
+  // more than 0.
   static bool set_stones_short(const std::string& value, std::string& why) {
     std::vector<double> weights;
     double sum = 0.0;
@@ -1139,9 +1132,9 @@ struct GameRules {
       weights.push_back(w);
       sum += w;
     }
-    if(int(weights.size()) > MAX_STONES_SHORT + 1 || !(sum > 0.0)) {
-      why = "blackStonesShortRelProbs gives 0 to " + std::to_string(MAX_STONES_SHORT) +
-            " stones short at most, and a sum of more than 0, not \"" + value + "\"";
+    if(weights.size() != 3 || !std::isfinite(sum) || !(sum > 0.0)) {
+      why = "blackStonesShortRelProbs gives three shares (standard, one stone short, two stones short) with a finite "
+            "sum of more than 0, not \"" + value + "\"";
       return false;
     }
     black_stones_short = weights;
@@ -1151,11 +1144,11 @@ struct GameRules {
   // Self-play's draw at a new game's start (GameInterface): Black's starting stones, the standard count less k stones
   // with the relative probability of entry k of blackStonesShortRelProbs, from one random number. Black's capstones and
   // White's pieces stay standard. Only the standard start of a game (ply 0, the standard counts) draws: a position
-  // that a game reached, or a start of other counts, keeps its reserves. The default, one entry, draws nothing and
+  // that a game reached, or a start of other counts, keeps its reserves. The default, "1,0,0", draws nothing and
   // takes no random number.
   template<class Random>
   static void draw_start(Position& p, Random&& random) {
-    if(black_stones_short.size() <= 1 || p.ply != 0 || !standard_start(p))
+    if((black_stones_short[1] == 0.0 && black_stones_short[2] == 0.0) || p.ply != 0 || !standard_start(p))
       return;
     double sum = 0.0;
     for(double w : black_stones_short)

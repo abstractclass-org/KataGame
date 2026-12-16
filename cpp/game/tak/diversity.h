@@ -102,7 +102,9 @@ struct Diversity {
     return n;
   }
   // The player's pieces on the board: its starting counts, from the position, less its reserve.
-  static int on_board(const Position& p, int who) { return pieces_on_board(p, who); }
+  static int on_board(const Position& p, int who) {
+    return p.startStones[who] + p.startCapstones[who] - p.stones[who] - p.capstones[who];
+  }
 
   // The stacks of a player's top pieces.
   struct Stacks {
