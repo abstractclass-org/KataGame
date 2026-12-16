@@ -3,7 +3,9 @@
 // 8 x 8 (the engine repository's games/tak/docs/design/02-rules.md, and its research, rules-theory.md, sections 1 and
 // 2.1). Tak is James Ernest's and Patrick Rothfuss's game: this code plays its rules for AI and analysis.
 //
-// - The pieces a player: 3x3 10 stones, 4x4 15, 5x5 21 and 1 capstone, 6x6 30 and 1, 7x7 40 and 2, 8x8 50 and 2.
+// - The pieces a player: 3x3 10 stones, 4x4 15, 5x5 21 and 1 capstone, 6x6 30 and 1, 7x7 40 and 2, 8x8 50 and 2. These
+//   are the standard counts. A position can start each player with other counts (PTN's tags Flats1, Flats2, Caps1 and
+//   Caps2, and playtak's custom pieces): the position keeps them, and the reserves follow from them.
 // - A turn places a flat, a wall or a capstone on an empty square, or moves a stack that the player tops. No pass.
 // - The opening (the setting opening, SETTINGS): plies 1 and 2 each place one flat of the opponent's colour (swap).
 //   Under "double black stack" (playtak's Opening.java, commit 5384347b), ply 1 places two of Black's flats as one
@@ -21,7 +23,12 @@
 // gives the result under a komi in half-flats, as playtak and TEI give it, and game_end the end under the front's komi.
 //
 // The notation is Tak's own: moves in PTN (c3, Sb3, Cc4, 3c3>12), positions in TPS with one more field, the plies
-// since the last placement or flattening (TPS does not hold them). The reserves come from the board.
+// since the last placement or flattening (TPS does not hold them). The reserves come from the board and the starting
+// counts: a position that does not start with the standard counts has a last field of the counts that differ, by PTN's
+// tag names (position_text).
+//
+// Self-play can draw Black's starting stones for each new game (the setting blackStonesShortRelProbs, draw_start): the
+// network reads both reserves, so it learns games where Black starts a stone or two short, apart from komi.
 //
 // An action is one whole move, numbered on the largest board (MAX_LEN): (y * MAX_LEN + x) * CHANNELS + channel
 // (games/tak/docs/design/03-moves-and-policy.md). Channels 0, 1 and 2 place a flat, a wall and a capstone on the
@@ -44,6 +51,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -74,9 +82,15 @@ constexpr int PASS = NUM_POINTS * CHANNELS;
 constexpr int FIFTY_PLIES = 50;  // playtak's draw: plies with no placement and no flattening
 constexpr int HISTORY = 5;       // the last moves whose squares a position keeps
 
-// The pieces a player on each board side (stones, then capstones).
+// The pieces a player on each board side (stones, then capstones): the standard counts.
 constexpr int STONES[9] = {0, 0, 0, 10, 15, 21, 30, 40, 50};
 constexpr int CAPSTONES[9] = {0, 0, 0, 0, 0, 1, 1, 2, 2};
+// The most pieces of both players together at the start: a stack's colours fill two words (Position::top, rest).
+// 8 x 8's standard pieces are 104.
+constexpr int MAX_PIECES = 128;
+// The draw of Black's starting stones in self-play (GameRules::draw_start): at most so many stones short, so that Black
+// keeps 2 stones on every board, as the double black stack's first ply needs.
+constexpr int MAX_STONES_SHORT = 8;
 
 enum Kind { FLAT = 0, WALL = 1, CAP = 2 };  // also the placements' channels
 enum End : int8_t { ONGOING = 0, ROAD, FLATS, FIFTY };
@@ -88,9 +102,16 @@ constexpr int DX[4] = {0, 0, 1, -1};
 constexpr int DY[4] = {1, -1, 0, 0};
 constexpr const char* DIRECTIONS = "+-><";
 constexpr const char* OPENING_NAMES[2] = {"swap", "double black stack"};  // PTN's Opening tag, as Opening.java
+// PTN's tags of the starting counts (ptn.ninja's, which TEI's options of the same names set): White's stones, Black's
+// stones, White's capstones and Black's capstones. PTN's player 1 is White.
+constexpr const char* COUNT_TAGS[4] = {"Flats1", "Flats2", "Caps1", "Caps2"};
 
 // The setting opening, for the whole process (GameRules::SETTINGS). The rules read it on ply 1.
 inline int opening = SWAP;
+// The setting blackStonesShortRelProbs, for the whole process (GameRules::SETTINGS): entry k is the relative
+// probability that a new game of self-play starts Black k stones short of the standard count (GameRules::draw_start).
+// One entry, the default, draws nothing.
+inline std::vector<double> black_stones_short = {1.0};
 
 constexpr int point(int x, int y) { return y * MAX_LEN + x; }
 constexpr uint64_t bit(int i) { return uint64_t(1) << i; }
@@ -154,6 +175,9 @@ struct Position {
   int8_t size = STANDARD_LEN;
   uint8_t stones[2] = {STONES[STANDARD_LEN], STONES[STANDARD_LEN]};
   uint8_t capstones[2] = {CAPSTONES[STANDARD_LEN], CAPSTONES[STANDARD_LEN]};
+  // The stones and capstones that each player started with: the size's standard counts, or the game's own.
+  uint8_t startStones[2] = {STONES[STANDARD_LEN], STONES[STANDARD_LEN]};
+  uint8_t startCapstones[2] = {CAPSTONES[STANDARD_LEN], CAPSTONES[STANDARD_LEN]};
   int32_t ply = 0;
   int32_t drawClock = 0;  // the plies since the last placement or flattening
   int8_t end = ONGOING;
@@ -176,6 +200,21 @@ constexpr uint64_t column_mask(int x) {
   for(int y = 0; y < MAX_LEN; y++)
     m |= bit(point(x, y));
   return m;
+}
+// The starting count of PTN's tag t (COUNT_TAGS): the position's, and the size's standard one.
+inline uint8_t& start_count(Position& p, int t) { return t < 2 ? p.startStones[t] : p.startCapstones[t - 2]; }
+inline int start_count(const Position& p, int t) { return t < 2 ? p.startStones[t] : p.startCapstones[t - 2]; }
+inline int standard_count(int size, int t) { return t < 2 ? STONES[size] : CAPSTONES[size]; }
+// Whether each player started with the size's standard stones and capstones.
+inline bool standard_start(const Position& p) {
+  for(int c = 0; c < 2; c++)
+    if(p.startStones[c] != STONES[p.size] || p.startCapstones[c] != CAPSTONES[p.size])
+      return false;
+  return true;
+}
+// The player's pieces on the board: its starting counts less its reserve.
+inline int pieces_on_board(const Position& p, int player) {
+  return p.startStones[player] + p.startCapstones[player] - p.stones[player] - p.capstones[player];
 }
 inline uint64_t occupied(const Position& p) { return p.owner[0] | p.owner[1]; }
 inline int kind_at(const Position& p, int i) { return (p.walls & bit(i)) ? WALL : (p.caps & bit(i)) ? CAP : FLAT; }
@@ -416,8 +455,8 @@ struct GameRules {
       return false;
     p = Position();
     p.size = int8_t(xSize);
-    p.stones[0] = p.stones[1] = uint8_t(STONES[xSize]);
-    p.capstones[0] = p.capstones[1] = uint8_t(CAPSTONES[xSize]);
+    p.stones[0] = p.stones[1] = p.startStones[0] = p.startStones[1] = uint8_t(STONES[xSize]);
+    p.capstones[0] = p.capstones[1] = p.startCapstones[0] = p.startCapstones[1] = uint8_t(CAPSTONES[xSize]);
     return true;
   }
   static int x_size(const Position& p) { return p.size; }
@@ -567,7 +606,9 @@ struct GameRules {
   // Each occupied square's stack (its pieces' colours, its height and its top's kind), mixed with its point, and the
   // board's side, the player to move, the opening's plies and the plies since the last placement or flattening. The
   // move number changes no rule after the opening, so it is left out: positions that differ only in it are the same
-  // state. 128 bits from two independent mixes.
+  // state. The starting counts, when they are not the standard ones: the reserves follow from them and the board. A
+  // position of the standard counts has the hash that it had before the counts were a rule. 128 bits from two
+  // independent mixes.
   static Hash128 hash(const Position& p) {
     uint64_t h1 = mix64(0x9E3779B97F4A7C15ULL ^ (uint64_t(p.size) | uint64_t(p.ply % 2) << 4 |
                                                   uint64_t(p.ply < 2 ? p.ply : 2) << 5 | uint64_t(p.drawClock) << 8));
@@ -579,6 +620,12 @@ struct GameRules {
       const uint64_t key = uint64_t(i) | uint64_t(kind_at(p, i)) << 8 | uint64_t(p.height[i]) << 16;
       h1 ^= mix64(mix64(mix64(0x243F6A8885A308D3ULL ^ key) ^ p.top[i]) ^ p.rest[i]);
       h2 ^= mix64(mix64(mix64(0x13198A2E03707344ULL ^ key) ^ p.top[i]) ^ p.rest[i]);
+    }
+    if(!standard_start(p)) {
+      const uint64_t counts = uint64_t(p.startStones[0]) | uint64_t(p.startStones[1]) << 8 |
+                              uint64_t(p.startCapstones[0]) << 16 | uint64_t(p.startCapstones[1]) << 24;
+      h1 ^= mix64(0x452821E638D01377ULL ^ counts);
+      h2 ^= mix64(0xBE5466CF34E90C6CULL ^ counts);
     }
     return Hash128(h1, h2);
   }
@@ -676,7 +723,12 @@ struct GameRules {
 
   // TPS (the rows from the top rank down, each square's pieces from the bottom up: 1 White, 2 Black, S or C for a
   // top wall or capstone, x or xN for empty squares; the player to move, 1 or 2; the move number), then the plies
-  // since the last placement or flattening.
+  // since the last placement or flattening. A position whose players did not start with the standard counts has one
+  // more field: the counts that differ, as PTN's tags name them (COUNT_TAGS, in that order), each NAME=COUNT, with
+  // commas between them: "x6/x6/x6/x6/x6/x6 1 1 0 Flats2=28". TPS has no form for the counts. PTN's names are the
+  // ones that the game's record (its tags) and TEI (ptn.ninja's options of the same names) give them, and each one
+  // names itself, so the field needs no fixed order and holds only what differs. A position of the standard counts
+  // has the text that it had before the counts were a rule.
   static std::string position_text(const Position& p) {
     std::string s;
     for(int y = p.size - 1; y >= 0; y--) {
@@ -708,21 +760,84 @@ struct GameRules {
       if(y > 0)
         s += '/';
     }
-    return s + " " + std::to_string(p.ply % 2 + 1) + " " + std::to_string(p.ply / 2 + 1) + " " +
-           std::to_string(p.drawClock);
+    s += " " + std::to_string(p.ply % 2 + 1) + " " + std::to_string(p.ply / 2 + 1) + " " + std::to_string(p.drawClock);
+    if(!standard_start(p)) {
+      char separator = ' ';
+      for(int t = 0; t < 4; t++)
+        if(start_count(p, t) != standard_count(p.size, t)) {
+          s += separator + std::string(COUNT_TAGS[t]) + "=" + std::to_string(start_count(p, t));
+          separator = ',';
+        }
+    }
+    return s;
   }
 
-  // Reads TPS, with the plies since the last placement or flattening as a fourth field (0 when it is left out).
-  // Checks the format, the pieces against each player's (the reserves come from the board), the opening's plies
-  // against the board, and the count against the plies. The end of the game comes from the board.
+  // Reads the field of the starting counts (position_text) into q, whose size is set: NAME=COUNT, with commas
+  // between them, each name one of PTN's tags (COUNT_TAGS, in any case and order) at most once. The counts that the
+  // field does not name are the standard ones. Each player starts with at least one stone (the opening places one of
+  // them), Black with two under the double black stack, and the players with at most MAX_PIECES pieces together.
+  static bool parse_counts(const std::string& field, Position& q, std::string& why) {
+    bool named[4] = {false, false, false, false};
+    for(const std::string& part : split(field, ',')) {
+      const size_t equals = part.find('=');
+      int t = 0;
+      for(; equals != std::string::npos && t < 4; t++) {
+        const std::string tag = COUNT_TAGS[t];
+        bool same = tag.size() == equals;
+        for(size_t k = 0; same && k < equals; k++)
+          same = std::tolower((unsigned char)part[k]) == std::tolower((unsigned char)tag[k]);
+        if(same)
+          break;
+      }
+      const std::string value = equals == std::string::npos ? "" : part.substr(equals + 1);
+      bool digits = !value.empty() && value.size() <= 3;
+      for(char c : value)
+        digits = digits && std::isdigit((unsigned char)c);
+      if(t == 4 || !digits || std::stoi(value) > 255) {
+        why = "\"" + part + "\" is not a starting count: NAME=COUNT, a name of Flats1, Flats2, Caps1 and Caps2 (PTN's "
+              "tags) and a count of 0 to 255";
+        return false;
+      }
+      if(named[t]) {
+        why = std::string("the starting counts name ") + COUNT_TAGS[t] + " twice";
+        return false;
+      }
+      named[t] = true;
+      start_count(q, t) = uint8_t(std::stoi(value));
+    }
+    const int least[2] = {1, opening == DOUBLE_BLACK_STACK ? 2 : 1};
+    for(int c = 0; c < 2; c++)
+      if(q.startStones[c] < least[c]) {
+        why = std::string(c == 0 ? "White" : "Black") + " starts with " + std::to_string(q.startStones[c]) +
+              " stones: the opening places " + (least[c] == 2 ? "two of Black's stones" : "one of the player's stones");
+        return false;
+      }
+    const int pieces = q.startStones[0] + q.startStones[1] + q.startCapstones[0] + q.startCapstones[1];
+    if(pieces > MAX_PIECES) {
+      why = "the players start with " + std::to_string(pieces) + " pieces together: a stack holds at most " +
+            std::to_string(MAX_PIECES);
+      return false;
+    }
+    for(int c = 0; c < 2; c++) {
+      q.stones[c] = q.startStones[c];
+      q.capstones[c] = q.startCapstones[c];
+    }
+    return true;
+  }
+
+  // Reads TPS, with the plies since the last placement or flattening as a fourth field (0 when it is left out), and
+  // the starting counts that are not the standard ones as a fifth (parse_counts; the standard counts when it is left
+  // out). Checks the format, the pieces against each player's starting counts (the reserves come from the board and
+  // the counts), the opening's plies against the board, and the count against the plies. The end of the game comes
+  // from the board and the reserves.
   static bool parse_position(const std::string& text, Position& p, std::string& why) {
     std::vector<std::string> fields;
     for(const std::string& field : split(text, ' '))
       if(!field.empty())
         fields.push_back(field);
-    if(fields.size() != 3 && fields.size() != 4) {
+    if(fields.size() < 3 || fields.size() > 5) {
       why = "a position is TPS (the board, the player to move, the move number), then the plies since the last "
-            "placement or flattening";
+            "placement or flattening, then the starting counts that are not the standard ones (Flats2=28)";
       return false;
     }
     const std::vector<std::string> rows = split(fields[0], '/');
@@ -797,15 +912,17 @@ struct GameRules {
         return false;
       }
     }
+    if(fields.size() == 5 && !parse_counts(fields[4], q, why))
+      return false;
     const char* names[2] = {"White", "Black"};
     for(int c = 0; c < 2; c++) {
-      if(used[c] > STONES[size] || capsUsed[c] > CAPSTONES[size]) {
-        why = std::string(names[c]) + " has more pieces than " + std::to_string(STONES[size]) + " stones and " +
-              std::to_string(CAPSTONES[size]) + " capstones";
+      if(used[c] > q.startStones[c] || capsUsed[c] > q.startCapstones[c]) {
+        why = std::string(names[c]) + " has more pieces than " + std::to_string(q.startStones[c]) + " stones and " +
+              std::to_string(q.startCapstones[c]) + " capstones";
         return false;
       }
-      q.stones[c] = uint8_t(STONES[size] - used[c]);
-      q.capstones[c] = uint8_t(CAPSTONES[size] - capsUsed[c]);
+      q.stones[c] = uint8_t(q.startStones[c] - used[c]);
+      q.capstones[c] = uint8_t(q.startCapstones[c] - capsUsed[c]);
     }
     auto number = [](const std::string& s, int& value) {
       if(s.empty() || s.size() > 6)
@@ -827,7 +944,7 @@ struct GameRules {
       why = "the move number is 1 or more, not \"" + fields[2] + "\"";
       return false;
     }
-    if(fields.size() == 4 && !number(fields[3], since)) {
+    if(fields.size() >= 4 && !number(fields[3], since)) {
       why = "the plies since the last placement or flattening are a count, not \"" + fields[3] + "\"";
       return false;
     }
@@ -886,9 +1003,13 @@ struct GameRules {
   // others, each once and in their order, so that one state has one text.
   static bool parse_state(const std::string& text, Position& p, std::string& why) {
     const size_t space = text.rfind(' ');
-    if(space == std::string::npos || split(text, ' ').size() != 5) {
-      why = "a state is the one-line position with its four fields, then the squares of the last " +
-            std::to_string(HISTORY) + " moves";
+    const std::vector<std::string> parts = split(text, ' ');
+    bool emptyPart = false;
+    for(const std::string& part : parts)
+      emptyPart = emptyPart || part.empty();
+    if(space == std::string::npos || emptyPart || parts.size() < 5 || parts.size() > 6) {
+      why = "a state is the one-line position with its four fields (five with the starting counts), then the squares "
+            "of the last " + std::to_string(HISTORY) + " moves, with one space between the fields";
       return false;
     }
     Position q;
@@ -969,11 +1090,15 @@ struct GameRules {
     return h;
   }
 
-  // The game's settings: opening, swap (the default) or double black stack (PTN's Opening tag).
-  static constexpr std::array<const char*, 1> SETTINGS = {"opening"};
+  // The game's settings: opening, swap (the default) or double black stack (PTN's Opening tag); and
+  // blackStonesShortRelProbs, self-play's draw of Black's starting stones (draw_start): relative probabilities, with
+  // commas between them, of 0, 1, 2 and up to MAX_STONES_SHORT stones short. "1", the default, draws nothing.
+  static constexpr std::array<const char*, 2> SETTINGS = {"opening", "blackStonesShortRelProbs"};
   static bool set_setting(const std::string& name, const std::string& value, std::string& why) {
+    if(name == SETTINGS[1])
+      return set_stones_short(value, why);
     if(name != SETTINGS[0]) {
-      why = "Tak has no setting " + name + " (its settings: opening)";
+      why = "Tak has no setting " + name + " (its settings: opening, blackStonesShortRelProbs)";
       return false;
     }
     for(int o = SWAP; o <= DOUBLE_BLACK_STACK; o++) {
@@ -988,6 +1113,59 @@ struct GameRules {
     }
     why = "opening is swap or double black stack, not \"" + value + "\"";
     return false;
+  }
+  // Reads blackStonesShortRelProbs: 1 to MAX_STONES_SHORT + 1 numbers of 0 or more, with commas between them, whose sum
+  // is more than 0.
+  static bool set_stones_short(const std::string& value, std::string& why) {
+    std::vector<double> weights;
+    double sum = 0.0;
+    for(const std::string& part : split(value, ',')) {
+      std::string s = part;
+      while(!s.empty() && std::isspace((unsigned char)s.back()))
+        s.pop_back();
+      while(!s.empty() && std::isspace((unsigned char)s.front()))
+        s.erase(s.begin());
+      size_t used = 0;
+      double w = -1.0;
+      try {
+        w = std::stod(s, &used);
+      } catch(const std::exception&) {
+        used = 0;
+      }
+      if(s.empty() || used != s.size() || !std::isfinite(w) || w < 0.0) {
+        why = "blackStonesShortRelProbs is numbers of 0 or more with commas between them, not \"" + value + "\"";
+        return false;
+      }
+      weights.push_back(w);
+      sum += w;
+    }
+    if(int(weights.size()) > MAX_STONES_SHORT + 1 || !(sum > 0.0)) {
+      why = "blackStonesShortRelProbs gives 0 to " + std::to_string(MAX_STONES_SHORT) +
+            " stones short at most, and a sum of more than 0, not \"" + value + "\"";
+      return false;
+    }
+    black_stones_short = weights;
+    return true;
+  }
+
+  // Self-play's draw at a new game's start (GameInterface): Black's starting stones, the standard count less k stones
+  // with the relative probability of entry k of blackStonesShortRelProbs, from one random number. Black's capstones and
+  // White's pieces stay standard. Only the standard start of a game (ply 0, the standard counts) draws: a position
+  // that a game reached, or a start of other counts, keeps its reserves. The default, one entry, draws nothing and
+  // takes no random number.
+  template<class Random>
+  static void draw_start(Position& p, Random&& random) {
+    if(black_stones_short.size() <= 1 || p.ply != 0 || !standard_start(p))
+      return;
+    double sum = 0.0;
+    for(double w : black_stones_short)
+      sum += w;
+    const double u = double(random() >> 11) * 0x1.0p-53 * sum;  // uniform in [0, sum)
+    int k = 0;
+    for(double below = black_stones_short[0]; k + 1 < int(black_stones_short.size()) && u >= below;)
+      below += black_stones_short[++k];
+    p.startStones[1] = uint8_t(p.startStones[1] - k);
+    p.stones[1] = p.startStones[1];
   }
 };
 

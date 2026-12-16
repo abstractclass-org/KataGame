@@ -11,7 +11,8 @@
 // - opening (ply 0 and ply 1): the board is empty before the first ply, and holds one black flat after it, since
 //   White's first ply places a flat of Black's (the swap).
 // - drawClock: the clock is at most 50 and at most the plies after the two opening placements.
-// - stones, capstones: a player places only its own reserve, the size's stones and capstones (STONES, CAPSTONES).
+// - stones, capstones: a player places only its own reserve, the size's stones and capstones (STONES, CAPSTONES), or
+//   the starting counts that the position's fifth field gives (GameRules::parse_counts).
 // - opening (ply 2 and later): the opening places a flat of each colour. No flat becomes a wall or a capstone, and no
 //   piece leaves the board, so each colour still has a flat stone (possibly covered).
 // - placements: a colour's pieces are the flat that the opponent placed for it in the opening, and at most one for each
@@ -43,11 +44,13 @@ struct Reason {
 inline const char* NAME[2] = {"White", "Black"};
 
 // What a TPS holds, as the text says it, with no limit on the pieces: the board's size, each square's pieces, each
-// colour's stones (flats and walls) and capstones, the squares of each colour's pieces, the tops' kinds, the ply and
-// the draw clock (the optional fourth field, 0 without it).
+// colour's stones (flats and walls) and capstones, the squares of each colour's pieces, the tops' kinds, the ply, the
+// draw clock (the optional fourth field, 0 without it) and each colour's starting counts (the optional fifth field,
+// GameRules::parse_counts, the size's standard counts without it).
 struct Counts {
   int size = 0, ply = 0, drawClock = 0;
   int stones[2] = {0, 0}, capstones[2] = {0, 0}, walls[2] = {0, 0};
+  int startStones[2] = {0, 0}, startCapstones[2] = {0, 0};
   int height[NUM_POINTS] = {};
   uint64_t of[2] = {0, 0};  // the squares that hold a piece of each colour
   uint64_t blackFlatTop = 0;  // the squares whose stack is one black flat
@@ -60,13 +63,22 @@ inline bool read_counts(const std::string& text, Counts& c) {
   for(const std::string& field : split(text, ' '))
     if(!field.empty())
       fields.push_back(field);
-  if(fields.size() != 3 && fields.size() != 4)
+  if(fields.size() < 3 || fields.size() > 5)
     return false;
   const std::vector<std::string> rows = split(fields[0], '/');
   c = Counts();
   c.size = int(rows.size());
   if(c.size < MIN_LEN || c.size > MAX_LEN)
     return false;
+  Position start;
+  std::string why;
+  GameRules::new_game(c.size, c.size, start);
+  if(fields.size() == 5 && !GameRules::parse_counts(fields[4], start, why))
+    return false;
+  for(int colour = 0; colour < 2; colour++) {
+    c.startStones[colour] = start.startStones[colour];
+    c.startCapstones[colour] = start.startCapstones[colour];
+  }
   auto number = [](const std::string& s, size_t from, int& value) {
     if(s.size() <= from || s.size() - from > 6)
       return false;
@@ -125,7 +137,7 @@ inline bool read_counts(const std::string& text, Counts& c) {
   int turn, move;
   if(!number(fields[1], 0, turn) || (turn != 1 && turn != 2) || !number(fields[2], 0, move) || move < 1)
     return false;
-  if(fields.size() == 4 && !number(fields[3], 0, c.drawClock))
+  if(fields.size() >= 4 && !number(fields[3], 0, c.drawClock))
     return false;
   c.ply = (move - 1) * 2 + (turn - 1);
   return true;
@@ -174,17 +186,23 @@ inline std::vector<Reason> check(const Counts& c) {
     return out;
   for(int colour = 0; colour < 2; colour++) {
     const std::string who = NAME[colour];
-    if(c.stones[colour] > STONES[c.size])
+    // The giver of the starting counts: the size's standard, or this game's own counts (the position's fifth field).
+    const bool standardStones = c.startStones[colour] == STONES[c.size];
+    const bool standardCaps = c.startCapstones[colour] == CAPSTONES[c.size];
+    if(c.stones[colour] > c.startStones[colour])
       out.push_back({"stones",
                      who + " has " + plural(c.stones[colour], "stone") + " on the board, more than the " +
-                       std::to_string(STONES[c.size]) + " that " + game + " gives each player",
+                       std::to_string(c.startStones[colour]) + " that " +
+                       (standardStones ? game + " gives each player" : who + " starts with in this game"),
                      squares_of(c.of[colour])});
-    if(c.capstones[colour] > CAPSTONES[c.size])
+    if(c.capstones[colour] > c.startCapstones[colour])
       out.push_back({"capstones",
                      who + " has " + plural(c.capstones[colour], "capstone") + " on the board, " +
-                       (CAPSTONES[c.size] == 0 ? "but " + game + " gives no capstones"
-                                               : "more than the " + std::to_string(CAPSTONES[c.size]) + " that " +
-                                                   game + " gives each player"),
+                       (!standardCaps ? "more than the " + std::to_string(c.startCapstones[colour]) + " that " + who +
+                                          " starts with in this game"
+                        : CAPSTONES[c.size] == 0 ? "but " + game + " gives no capstones"
+                                                 : "more than the " + std::to_string(CAPSTONES[c.size]) + " that " +
+                                                     game + " gives each player"),
                      squares_of(c.of[colour])});
   }
   for(int colour = 0; colour < 2; colour++)

@@ -4,7 +4,7 @@
 #
 # One path a line, relative to katagame/cpp. A folder ends with /. CMakeLists.txt compiles each .cpp file of this list
 # (not the folders) into katago.
-tests/tak/                      # its standalone tests, which need no katago: g++ as each file's comment says
+tests/tak/                      # its tests: g++ alone as each file's comment says, or against Tak's build (tests/enclosure/build.sh, TESTS=tak/NAME: testreservedraw)
 command/takprotocol.cpp         # its engine protocol, Takumi's (the engine repository's games/tak/docs/design/12-browser-module.md), also in WebAssembly
 command/takprotocol.h
 command/takengine.cpp           # the protocol's native command, katago tak-engine

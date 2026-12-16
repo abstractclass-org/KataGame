@@ -11,7 +11,7 @@
 // board size: each is a share of pieces or squares, or a size divided by the board's side. A share is 0 when its count
 // of pieces is 0, and a height or an extent is 0 when the player has no such piece.
 // - Walls and capstones (4): for P, then O: the walls among the player's top pieces, as a share of its top pieces, and
-//   its capstones on the board, as a share of the capstones it starts with.
+//   its capstones on the board, as a share of the capstones it starts with (the position's starting count).
 // - Stacks (6): for P, then O: the other player's pieces under the player's top pieces, as a share of the other
 //   player's pieces on the board (captives); the player's own pieces under its top pieces, as a share of its pieces on
 //   the board (support); and the height of its tallest stack, over the board's side N.
@@ -25,7 +25,8 @@
 // - Edges (2): for P, then O: the player's top pieces on the edge squares, as a share of its top pieces, over the edge
 //   squares' share of the board, 4 (N - 1) / N^2: 1 for play that does not favour the edges.
 // - Tempo (2): for P, then O: the share of the player's moves that were stack moves. A player's moves are its plies,
-//   and its placements are its starting reserve less its reserve now. The swap opening keeps this true: each player
+//   and its placements are its starting reserve less its reserve now. The starting reserve is the position's (Black
+//   can start stones short in self-play), not the size's standard count. The swap opening keeps this true: each player
 //   places one piece of the other's and has one piece placed for it. Before both players have moved (ply 2), the share
 //   is 0: the first two plies are placements, and White's first one is of Black's reserve. Under the double black
 //   stack, Black's first piece is two flats from Black's reserve, so Black's placements are one fewer than its reserve
@@ -100,10 +101,8 @@ struct Diversity {
       n += popcount(p.rest[i] & low_mask(h - 64));
     return n;
   }
-  // The player's pieces on the board, from its reserve.
-  static int on_board(const Position& p, int who) {
-    return STONES[p.size] + CAPSTONES[p.size] - p.stones[who] - p.capstones[who];
-  }
+  // The player's pieces on the board: its starting counts, from the position, less its reserve.
+  static int on_board(const Position& p, int who) { return pieces_on_board(p, who); }
 
   // The stacks of a player's top pieces.
   struct Stacks {
@@ -145,7 +144,7 @@ struct Diversity {
       const uint64_t mine = p.owner[who], theirs = p.owner[other];
       const int tops = popcount(mine);
       out[KINDS + 2 * side] = share(popcount(mine & p.walls), tops);
-      out[KINDS + 2 * side + 1] = share(popcount(mine & p.caps), CAPSTONES[p.size]);
+      out[KINDS + 2 * side + 1] = share(popcount(mine & p.caps), p.startCapstones[who]);
 
       const Stacks s = stacks(p, who);
       out[STACKS + 3 * side] = share(s.captives, on_board(p, other));

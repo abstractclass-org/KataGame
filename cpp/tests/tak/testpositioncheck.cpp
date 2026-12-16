@@ -86,6 +86,18 @@ void cases() {
     {"a reachable 50-ply draw", "x5/x5/x5/x5/1,2,x3 1 27 50", {}, {}, true, ""},
     {"a wall under a piece (a format error)", "1S2,x2/x3/2,x2 1 3", {}, {}, false, ""},
     {"a capstone under a piece (a format error)", "1C2,x2/x3/2,x2 1 3", {}, {}, false, ""},
+    // The starting counts of the fifth field (abscls-shfz.54): the pieces against each player's own counts.
+    {"Black two stones short", "x5/x5/x2,21,x2/x5/1,x3,2 1 4 0 Flats2=19", {}, {}, true, ""},
+    {"more stones than Black starts with", "2222,2222,2,x/x4/x4/1,x3 1 20 0 Flats2=8", {"stones"},
+     {"a4", "b4", "c4"}, false, "Black has 9 stones on the board, more than the 8 that Black starts with in this game"},
+    {"more stones than the standard start beside another count", "2222,2222,222/x3/1,x2 1 20 0 Flats1=9",
+     {"stones"}, {"a3", "b3", "c3"}, false,
+     "Black has 11 stones on the board, more than the 10 that a 3x3 game gives each player"},
+    {"a capstone of a game that gives one on 4x4", "x4/x4/x4/1C,2,1,x 2 2 0 Caps1=1", {}, {}, true, ""},
+    {"two capstones of a game that gives one", "x4/x4/x4/1C,1C,2,1 2 3 0 Caps1=1", {"capstones"}, {"a1", "b1", "d1"},
+     false, "White has 2 capstones on the board, more than the 1 that White starts with in this game"},
+    {"a starting count that is not PTN's tag (a format error)", "x5/x5/x5/x5/x5 1 1 0 Stones2=19", {}, {}, false,
+     ""},
   };
   for(const Case& c : all) {
     check::Counts counts;
