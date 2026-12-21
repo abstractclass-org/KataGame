@@ -1158,9 +1158,9 @@ repository, `games/blueprints/tests/test_targets.py` checks Blueprints' own targ
 
 On the build of every game, the test checks the defaults with the stub games: those above, the game's own targets (by
 default all but the front's), the draws, the legal moves in the rows and the classes of the endings. It also checks
-that the helpers read the build's game: each optional member's value as the game declares it, and the default where it
-declares none. These are the turn, the standard board, the window's keys and side, the query field, the settings, the
-draws, the legal moves in the rows, the classes of the endings, the game's own targets and the allowed symmetries.
+that the helpers read the build's declarations, or the defaults where it declares none. The values are the turn, the
+standard board, the window's keys and side, the query field and the settings. It also checks the draws, the legal moves
+in the rows, the classes of the endings, the game's own targets and the allowed symmetries.
 Enclosure's values and the checks through the front run on Enclosure's build only. Another game's build takes no file.
 
 Build and run it as the other standalone tests (`tests/enclosure/build.sh`, which runs the check of the game layer

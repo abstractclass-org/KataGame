@@ -5,9 +5,9 @@
 //   testgameinterface                                   (on another game's build)
 //
 // On every game's build, stub games without the optional members check the defaults, stub games with one member each
-// check that the helpers read it, and the build's game reads each optional member as it declares it (the default where
-// it declares none). The rest is Enclosure's and runs on Enclosure's build only: Enclosure's values of the optional
-// members, and its members through the front.
+// check that the helpers read it, and checkBuildGame checks the build's optional constants and settings against its
+// declarations or the defaults. The rest runs on Enclosure's build only: its values of the optional members, and its
+// members through the front.
 //
 // The front (Board, BoardHistory, NNInputs, NNPos, SymmetryHelpers, the training rows) calls both parts, so each member
 // has one copy. The test replays the fixture's games (as testgamelayer does) and random games with timeout passes and
@@ -332,8 +332,8 @@ struct WithEndings {
   }
   static int ending_class_flip(int c) { return 1 - c; }
 };
-//The optional member of the encoding part for the targets that the game computes itself, alone: none (the default,
-//the targets but the front's) and all of them.
+//The targets that the game computes itself: ownership by default (the other targets belong to the front), or all of
+//them when the game declares it.
 struct FrontTargets {
   static constexpr unsigned TARGETS = GameInterface::TARGET_OWNERSHIP | GameInterface::FRONT_TARGETS;
 };
@@ -587,18 +587,16 @@ static void checkDefaults() {
     fail("the stub game reads a query position field");
 }
 
-//The build's game, its rules part G and its encoding part F, through the helpers of the optional members: the value
-//that the game declares, and where it declares none, the default (the stub games' value, which checkDefaults checks).
+//The build's optional constants and settings, its rules part G and its encoding part F, through the helpers: the value
+//that the game declares, and where it declares none, the default.
 //It holds for every game.
 template<class G, class F> static void checkBuildGame() {
   namespace rules = GameInterface::rules;
   namespace encoding = GameInterface::encoding;
-  using S = stub::GameRules;
-  using NoMember = stub::NoDrawMember;
   if constexpr(rules::HasTurnMoves<G>::value)
     static_assert(GameInterface::turnMoves<G>() == G::TURN_MOVES, "the game's moves a turn");
   else
-    static_assert(GameInterface::turnMoves<G>() == GameInterface::turnMoves<S>(), "the default moves a turn");
+    static_assert(GameInterface::turnMoves<G>() == 1, "the default moves a turn");
   if constexpr(rules::HasStandardXSize<G>::value)
     static_assert(GameInterface::standardXSize<G>() == G::STANDARD_X_SIZE, "the game's standard board's width");
   else
@@ -612,14 +610,12 @@ template<class G, class F> static void checkBuildGame() {
                     GameInterface::localWindow<G>() == G::LOCAL_WINDOW,
                   "the game's window keys and window");
   else
-    static_assert(GameInterface::numLocalKeys<G>() == GameInterface::numLocalKeys<S>() &&
-                    GameInterface::localWindow<G>() == GameInterface::localWindow<S>(),
+    static_assert(GameInterface::numLocalKeys<G>() == 0 && GameInterface::localWindow<G>() == 5,
                   "the default window keys and window");
   if constexpr(rules::HasQueryPositionField<G>::value)
     static_assert(GameInterface::queryPositionField<G>() == G::QUERY_POSITION_FIELD, "the game's query field");
   else
-    static_assert(GameInterface::queryPositionField<G>() == GameInterface::queryPositionField<S>(),
-                  "the default: no query field");
+    static_assert(GameInterface::queryPositionField<G>() == nullptr, "the default: no query field");
   {
     vector<string> declared;
     if constexpr(rules::HasSettings<G>::value)
@@ -630,18 +626,15 @@ template<class G, class F> static void checkBuildGame() {
   if constexpr(encoding::HasDrawsAsNoResult<F>::value)
     static_assert(GameInterface::drawsAsNoResult<F>() == F::DRAWS_AS_NO_RESULT, "the game's draws");
   else
-    static_assert(GameInterface::drawsAsNoResult<F>() == GameInterface::drawsAsNoResult<NoMember>(),
-                  "the default draws");
+    static_assert(!GameInterface::drawsAsNoResult<F>(), "the default draws");
   if constexpr(encoding::HasLegalMovesInRows<F>::value)
     static_assert(GameInterface::legalMovesInRows<F>() == F::LEGAL_MOVES_IN_ROWS, "the game's legal moves in rows");
   else
-    static_assert(GameInterface::legalMovesInRows<F>() == GameInterface::legalMovesInRows<NoMember>(),
-                  "the default: no legal moves in the rows");
+    static_assert(!GameInterface::legalMovesInRows<F>(), "the default: no legal moves in the rows");
   if constexpr(encoding::HasEndingClasses<F>::value)
     static_assert(GameInterface::endingClasses<F>() == F::ENDING_CLASSES, "the game's ending classes");
   else
-    static_assert(GameInterface::endingClasses<F>() == GameInterface::endingClasses<NoMember>(),
-                  "the default: no ending classes");
+    static_assert(GameInterface::endingClasses<F>() == 0, "the default: no ending classes");
   if constexpr(encoding::HasOwnTargets<F>::value)
     static_assert(GameInterface::ownTargets<F>() == F::OWN_TARGETS, "the game's own targets");
   else
@@ -680,6 +673,20 @@ static void checkEnclosureMembers() {
   static_assert(!ENCLOSURE_BUILD || (!GameInterface::drawsAsNoResult<E>() && !GameInterface::legalMovesInRows<E>() &&
                                      GameInterface::endingClasses<E>() == 0),
                 "Enclosure's rows keep KataGo's draws and endings, and no legal moves");
+  {
+    R::Position drawn = start;
+    int draws = 0;
+    GameInterface::drawStart<R>(drawn, [&draws]() { draws++; return uint64_t(1); });
+    if(draws != 0 || R::position_text(drawn) != R::position_text(start) || !(R::hash(drawn) == R::hash(start)))
+      fail("Enclosure's drawStart: no draw, and the start as it was");
+  }
+  {
+    const GameInterface::GameEnd end = GameInterface::gameEnd<stub::WithGameEnd>(stub::Position(), 0.0);
+    if(GameInterface::endingClass<E>(end, 0) != -1)
+      fail("Enclosure has an ending class");
+    if(GameInterface::endingClassFlip<E>(0) != -1)
+      fail("Enclosure has an ending class in the other view");
+  }
   {
     R::Position other;
     if(R::new_game(9, 9, other) || R::new_game(19, 18, other))
@@ -727,7 +734,7 @@ static void checkEnclosureMembers() {
 static constexpr bool allowedInOrder() {
   int n = 0;
   for(int s = 0; s < SymmetryHelpers::NUM_SYMMETRIES; s++) {
-    if(!GameInterface::hasSymmetry(E::SYMMETRIES, s))
+    if((E::SYMMETRIES & (1u << s)) == 0)
       continue;
     if(n == SymmetryHelpers::NUM_ALLOWED_SYMMETRIES || SymmetryHelpers::ALLOWED[n] != s)
       return false;
