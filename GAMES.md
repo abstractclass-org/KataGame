@@ -45,7 +45,7 @@ training scripts"). The map below gives each step's work.
 | `cpp/game/<game>/ownfiles.txt` | The game's own code outside the game layer (optional): the files that only the game's binary compiles, and that may name the game. |
 | `cpp/tests/checkgamelayer.py` | The check that no code outside the game layer names a game. Each build of `katago` and `tests/enclosure/build.sh` run it. |
 | `cpp/tests/checkgamelayer_test.py` | The test of the check, on temporary trees with planted uses (Enclosure, Connect-4 and a made-up game with a short name). |
-| `cpp/tests/enclosure/testgameinterface.cpp` | Enclosure's members, against the front's code where the front still has a copy, the next player after each action (no player has two turns in a row), and the defaults of the optional members with a stub game. |
+| `cpp/tests/enclosure/testgameinterface.cpp` | Enclosure's members, against the front's code where the front still has a copy, and the next player after each action (no player has two turns in a row), on Enclosure's build. On the build of any game: the defaults of the optional members with stub games, and the build's game's own optional members. |
 | `cpp/tests/enclosure/testlegalrows.cpp` | The legal moves in the training rows (`LEGAL_MOVES_IN_ROWS`), for the build's game: the mask of each kind of row against the rules' legal moves, the array's absence in a game without the member, and the writer's stops. |
 | `cpp/tests/enclosure/testgameends.cpp` | The end of a game through the front, for the build's game: the rules' end and draws as a class of their own (optional members) in the history, the evaluator, the search's terminal nodes, self-play's targets and rows, and RGSC's outcome, also of a game at the move cap. |
 | `cpp/tests/enclosure/testendinghead.cpp` | The ending head (abscls-shfz.49): the value head's option C, the log-softmax, the average over the symmetries, and the search's average over the tree (sums, terminal moves, the view of each player, the analysis's `endingLog`). With no argument it checks the format and the log-softmax, on any build. With a network with the head, one without, and a file of positions, the rest. |
@@ -1121,9 +1121,9 @@ game/enclosure/../gameinterface.h:295:36: error: static assertion failed: game i
 its policy index, so NUM_ACTIONS is MAX_BOARD_LEN * MAX_BOARD_LEN * POLICY_CHANNELS + 1
 ```
 
-**Enclosure's members, and the defaults:** `testgameinterface` replays the 500 games of
-`tests/data/enclosure_games.txt` and 60 random games (with timeout passes and komi). The front calls both parts, so
-each member has one copy. At each position the test checks:
+**Enclosure's members, and the defaults:** `testgameinterface` builds and runs on the build of any game. On Enclosure's
+build, it replays the 500 games of `tests/data/enclosure_games.txt` and 60 random games (with timeout passes and komi).
+The front calls both parts, so each member has one copy. At each position the test checks:
 
 - the rules part against itself: the player to move and the edges left (against the 1-2-2 turn order), `is_legal`
   against the legal actions (every action at each 200th position), the moves and the position in the notation and the
@@ -1156,12 +1156,20 @@ default's setter refuses a name with a reason. Neither draws at the start: the d
 takes no random number. Enclosure's training targets keep the digests that the test pins, and Enclosure leaves C2-3, C7 and the global targets to the front. In the engine
 repository, `games/blueprints/tests/test_targets.py` checks Blueprints' own targets against the game record.
 
+On the build of every game, the test checks the defaults with the stub games: those above, the game's own targets (by
+default all but the front's), the draws, the legal moves in the rows and the classes of the endings. It also checks
+that the helpers read the build's game: each optional member's value as the game declares it, and the default where it
+declares none. These are the turn, the standard board, the window's keys and side, the query field, the settings, the
+draws, the legal moves in the rows, the classes of the endings, the game's own targets and the allowed symmetries.
+Enclosure's values and the checks through the front run on Enclosure's build only. Another game's build takes no file.
+
 Build and run it as the other standalone tests (`tests/enclosure/build.sh`, which runs the check of the game layer
 first), from `katagame/cpp`:
 
 ```
 TESTS=testgameinterface bash tests/enclosure/build.sh BUILD_DIR OUT_DIR
-OUT_DIR/testgameinterface tests/data/enclosure_games.txt
+OUT_DIR/testgameinterface tests/data/enclosure_games.txt    # on Enclosure's build
+OUT_DIR/testgameinterface                                   # on the build of another game
 ```
 
 **The areas of KataGo's constants:** `testgameareas` runs on a build of any game. It checks the defaults of

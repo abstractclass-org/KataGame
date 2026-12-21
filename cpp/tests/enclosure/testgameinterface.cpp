@@ -1,7 +1,13 @@
 // The game interface (game/gameinterface.h): Enclosure's implementation (game/enclosure/gamerules.h,
-// gameencoding.h), and the defaults of the optional members.
+// gameencoding.h), the defaults of the optional members, and the build's game's own members.
 //
-//   testgameinterface tests/data/enclosure_games.txt
+//   testgameinterface tests/data/enclosure_games.txt    (on Enclosure's build)
+//   testgameinterface                                   (on another game's build)
+//
+// On every game's build, stub games without the optional members check the defaults, stub games with one member each
+// check that the helpers read it, and the build's game reads each optional member as it declares it (the default where
+// it declares none). The rest is Enclosure's and runs on Enclosure's build only: Enclosure's values of the optional
+// members, and its members through the front.
 //
 // The front (Board, BoardHistory, NNInputs, NNPos, SymmetryHelpers, the training rows) calls both parts, so each member
 // has one copy. The test replays the fixture's games (as testgamelayer does) and random games with timeout passes and
@@ -15,17 +21,18 @@
 //   the history changes); the policy layout (NNPos); and the symmetries: the action map onto the image's legal
 //   actions, the inputs at a symmetry against the image's inputs, and the inverse of each image.
 // In the fixture's first game, the hashes (the position's, the situation's and the local pattern's), the images of
-// the position and the training targets are checked against pinned values. A stub game without the optional members
-// checks their defaults.
+// the position and the training targets are checked against pinned values.
 
 #include <cstdio>
 #include <fstream>
 #include <set>
 #include <sstream>
+#include <type_traits>
 
 #include "../../core/rand.h"
 #include "../../game/boardhistory.h"
 #include "../../game/chosengame.h"
+#include "../../game/enclosure/gamerules.h"
 #include "../../game/enclosure/position_check.h"
 #include "../../neuralnet/nninputs.h"
 #include "../../search/localpattern.h"
@@ -34,6 +41,10 @@ using namespace std;
 
 using R = GameRules;
 using E = GameEncoding;
+
+//Whether the build's game is Enclosure. The checks of Enclosure's values compile on every build, so each static_assert
+//of them holds where the build's game is another.
+static constexpr bool ENCLOSURE_BUILD = std::is_same<R, enclosure::GameRules>::value;
 
 static_assert(E::NUM_SPATIAL_INPUTS + 1 == NNInputs::NUM_FEATURES_SPATIAL_V8, "the on-board plane, then the game's");
 static_assert(E::NUM_GLOBAL_INPUTS == NNInputs::NUM_FEATURES_GLOBAL_V8, "the game's global inputs are V8's");
@@ -321,6 +332,14 @@ struct WithEndings {
   }
   static int ending_class_flip(int c) { return 1 - c; }
 };
+//The optional member of the encoding part for the targets that the game computes itself, alone: none (the default,
+//the targets but the front's) and all of them.
+struct FrontTargets {
+  static constexpr unsigned TARGETS = GameInterface::TARGET_OWNERSHIP | GameInterface::FRONT_TARGETS;
+};
+struct AllOwnTargets : FrontTargets {
+  static constexpr unsigned OWN_TARGETS = TARGETS;
+};
 }  // namespace stub
 
 //The hashes of before the interface, pinned: the values that KataGame main (192acb41) gives in the fixture's first
@@ -410,7 +429,7 @@ static void checkPinnedGame(const vector<R::Position>& game) {
   //Every row's targets, each value in its slot's range (GameInterface::TargetValues), the front's slots and the global
   //targets 0, and the pinned rows' digests of the spatial slots.
   const int area = 19 * 19;
-  static_assert(GameInterface::ownTargets<E>() == (E::TARGETS & ~GameInterface::FRONT_TARGETS),
+  static_assert(!ENCLOSURE_BUILD || GameInterface::ownTargets<E>() == (E::TARGETS & ~GameInterface::FRONT_TARGETS),
                 "Enclosure leaves C2-3 and C7 to the front");
   vector<float> values(GameInterface::TargetValues::size(area));
   for(int row = 0; row + 1 < (int)game.size(); row++) {
@@ -442,138 +461,94 @@ static void checkPinnedGame(const vector<R::Position>& game) {
   }
 }
 
-//The optional members: Enclosure has them, and the stub game gets the defaults.
-static void checkOptionalMembers() {
+//The defaults of the optional members, on the stub games: the same on every game's build.
+static void checkDefaults() {
   using S = stub::GameRules;
-  static_assert(GameInterface::rules::HasProtocolText<R>::value && GameInterface::rules::HasLocalHash<R>::value &&
-                  GameInterface::rules::HasQueryPositionField<R>::value &&
-                  GameInterface::rules::HasParseQueryPosition<R>::value,
-                "Enclosure has the optional members");
   static_assert(!GameInterface::rules::HasProtocolText<S>::value && !GameInterface::rules::HasLocalHash<S>::value &&
                   !GameInterface::rules::HasQueryPositionField<S>::value &&
                   !GameInterface::rules::HasParseQueryPosition<S>::value,
                 "the stub game has none");
 
-  //The turn, the replay and the standard board. Enclosure: two edges a turn, a replay that passes at any time (its
-  //timeout pass), and the default standard board, its largest. The stub game: the defaults (one move a turn, a replay
-  //of the legal moves only, the largest board), and its standard board when it gives one.
-  static_assert(GameInterface::turnMoves<R>() == 2 && GameInterface::standardXSize<R>() == 19 &&
-                  GameInterface::standardYSize<R>() == 19,
-                "Enclosure's turn and standard board");
+  //The turn, the replay and the standard board: one move a turn, a replay of the legal moves only, the largest board,
+  //and the game's standard board when it gives one.
   static_assert(GameInterface::turnMoves<S>() == 1 && GameInterface::standardXSize<S>() == 3 &&
                   GameInterface::standardYSize<S>() == 3,
                 "the defaults: one move a turn, the largest board");
   static_assert(GameInterface::standardXSize<stub::WithStandardBoard>() == 3 &&
                   GameInterface::standardYSize<stub::WithStandardBoard>() == 2,
                 "the game's standard board");
+  if(GameInterface::replayTolerates<S>(stub::Position(), S::PASS_ACTION))
+    fail("the default of the replay's tolerance: none");
+  //Each action is a move of its own.
+  static_assert(!GameInterface::rules::HasContinuesMove<S>::value, "the stub game's actions are moves");
+  if(GameInterface::continuesMove<S>(stub::Position()))
+    fail("the default of continuesMove: no action continues a move");
+  //No settings of the game's own. A setting's name is refused with a reason.
+  static_assert(!GameInterface::rules::HasSettings<S>::value && !GameInterface::rules::HasSetSetting<S>::value,
+                "the stub game has no settings");
   {
-    const R::Position start = R::Position();
-    vector<int> legal;
-    R::legal_actions(start, legal);
-    const int edge = legal.front();
-    if(!GameInterface::replayTolerates<R>(start, R::PASS_ACTION) || GameInterface::replayTolerates<R>(start, edge) ||
-       GameInterface::replayTolerates<R>(start, -1) ||
-       GameInterface::replayTolerates<S>(stub::Position(), S::PASS_ACTION))
-      fail("the replay's tolerance: Enclosure's pass at any time, nothing else, and none for the stub game");
-    //Each action is a move of its own, by default: Enclosure's edges too. Enclosure keeps the default: the time
-    //controls and RGSC read continues_move, and each edge is a move. Its second edge takes its first edge's search
-    //through cheapSearchPerTurn (the next player's checks, checkTurnGoesOn).
-    static_assert(!GameInterface::rules::HasContinuesMove<R>::value &&
-                  !GameInterface::rules::HasContinuesMove<S>::value, "Enclosure's and the stub game's actions are moves");
-    if(GameInterface::continuesMove<S>(stub::Position()))
-      fail("the default of continuesMove: no action continues a move");
-    //No settings of their own, by default: Enclosure's and the stub game's. A setting's name is refused with a reason.
-    static_assert(!GameInterface::rules::HasSettings<R>::value && !GameInterface::rules::HasSetSetting<R>::value &&
-                  !GameInterface::rules::HasSettings<S>::value, "Enclosure and the stub game have no settings");
-    {
-      string why;
-      if(!GameInterface::settingNames<R>().empty() || !GameInterface::settingNames<S>().empty() ||
-         GameInterface::setSetting<S>("aSetting", "0", why) || why.empty())
-        fail("the default of the settings: none, and a setting's name refused with a reason");
-    }
-    //No draws at a new game's start, by default: the start stays as it is, and no random number is taken.
-    static_assert(!GameInterface::rules::HasDrawStart<R>::value && !GameInterface::rules::HasDrawStart<S>::value,
-                  "Enclosure and the stub game draw nothing at the start");
-    {
-      R::Position drawn = start;
-      int draws = 0;
-      GameInterface::drawStart<R>(drawn, [&draws]() { draws++; return uint64_t(1); });
-      if(draws != 0 || R::position_text(drawn) != R::position_text(start) || !(R::hash(drawn) == R::hash(start)))
-        fail("the default of drawStart: no draw, and the start as it was");
-    }
-    //The end of a game, by default KataGo's rule, the sign of the margin with komi: the stub game's scores are 0, so
-    //the komi decides. A game's own end is read as it is, at any komi. A draw is a class of its own only in a game that
-    //says so.
-    static_assert(!GameInterface::hasGameEnd<R>() && !GameInterface::hasGameEnd<S>() &&
-                    GameInterface::hasGameEnd<stub::WithGameEnd>(), "Enclosure and the stub game have KataGo's end");
-    static_assert(!GameInterface::drawsAsNoResult<E>() && !GameInterface::drawsAsNoResult<stub::NoDrawMember>() &&
-                    !GameInterface::drawsAsNoResult<stub::DrawsAsHalfWins>() &&
-                    GameInterface::drawsAsNoResult<stub::DrawsAsNoResult>(),
-                  "a draw is no result where the game says so");
-    static_assert(!GameInterface::legalMovesInRows<E>() && !GameInterface::legalMovesInRows<stub::NoDrawMember>() &&
-                    !GameInterface::legalMovesInRows<stub::NoLegalMovesInRows>() &&
-                    GameInterface::legalMovesInRows<stub::LegalMovesInRows>(),
-                  "Enclosure and the stub games have the legal moves in their rows only when they give it");
-    //The classes of a game's endings: none by default, and no class. A game's own class reads the rules' end and the
-    //mover's side: the first player's win is the first player's class 0 and the second player's class 1.
-    static_assert(GameInterface::endingClasses<E>() == 0 && GameInterface::endingClasses<stub::NoDrawMember>() == 0 &&
-                    GameInterface::endingClasses<stub::WithEndings>() == 2,
-                  "a game has the ending classes that it gives");
-    {
-      const GameInterface::GameEnd end = GameInterface::gameEnd<stub::WithGameEnd>(stub::Position(), 0.0);
-      if(GameInterface::endingClass<E>(end, 0) != -1 || GameInterface::endingClass<stub::NoDrawMember>(end, 1) != -1 ||
-         GameInterface::endingClass<stub::WithEndings>(end, 0) != 0 ||
-         GameInterface::endingClass<stub::WithEndings>(end, 1) != 1)
-        fail("the ending's class: none by default, and the game's own in the mover's view");
-      //The class in the other player's view (ending_class_flip): none by default, the game's own: the mover's class
-      //read by the other player.
-      if(GameInterface::endingClassFlip<E>(0) != -1 ||
-         GameInterface::endingClassFlip<stub::WithEndings>(0) != 1 ||
-         GameInterface::endingClassFlip<stub::WithEndings>(GameInterface::endingClass<stub::WithEndings>(end, 0)) !=
-           GameInterface::endingClass<stub::WithEndings>(end, 1))
-        fail("the ending's class in the other view: none by default, and the game's own");
-    }
-    for(const double komi : {-0.5, 0.0, 0.5, 2.0}) {
-      const GameInterface::GameEnd end = GameInterface::gameEnd<S>(stub::Position(), komi);
-      if(end.result != (komi > 0 ? -1 : komi < 0 ? 1 : 0) || end.kind != -1 || !end.scored)
-        fail("the default of gameEnd: the sign of the margin, no kind, scored");
-      const GameInterface::GameEnd own = GameInterface::gameEnd<stub::WithGameEnd>(stub::Position(), komi);
-      if(own.result != 1 || own.kind != 3 || own.scored)
-        fail("gameEnd of a game with its own end");
-    }
-    //The front: Board() is the standard board, and a replayed game passes at any time, while an edge is legal.
-    Board board;
-    BoardHistory hist(board, P_BLACK, Rules(), 0);
-    if(board.x_size != 19 || board.y_size != 19)
-      fail("Board() is not Enclosure's standard board, 19 x 19");
-    if(hist.isLegal(board, Board::PASS_LOC, P_BLACK) || !hist.isLegalTolerant(board, Board::PASS_LOC, P_BLACK) ||
-       !hist.isLegalTolerant(board, Board::moveLocOfAction(edge), P_BLACK))
-      fail("a replayed game of Enclosure does not pass at any time, or does not play a legal edge");
+    string why;
+    if(!GameInterface::settingNames<S>().empty() || GameInterface::setSetting<S>("aSetting", "0", why) || why.empty())
+      fail("the default of the settings: none, and a setting's name refused with a reason");
   }
-
-  //Enclosure: the protocol's moves as before the interface (letters A to S, with I), and its own window keys.
-  const int a10d10 = enclosure::action_between(0, 9, 3, 9);
-  const int s19 = enclosure::action_between(18, 18, 15, 15);
-  int read = -1;
-  Loc loc;
-  if(GameInterface::protocolText<R>(a10d10) != "A10-D10" || GameInterface::protocolText<R>(s19) != "S19-P16" ||
-     R::action_text(s19) == "S19-P16")
-    fail("Enclosure's protocol text is not the form with I (A10-D10, S19-P16)");
-  if(!GameInterface::parseProtocolText<R>("a10-d10", read) || read != a10d10 ||
-     GameInterface::parseProtocolText<R>("A10-E10", read) || GameInterface::parseProtocolText<R>("T1-T2", read) ||
-     GameInterface::parseProtocolText<R>("A10", read) || GameInterface::parseProtocolText<R>("pass", read))
-    fail("Enclosure's protocol parser");
-  if(!Location::tryOfString(" a10-d10 ", 19, 19, loc) || loc != Board::moveLocOfAction(a10d10) ||
-     !Location::tryOfString("Pass", 19, 19, loc) || loc != Board::PASS_LOC ||
-     Location::toString(Board::moveLocOfAction(a10d10), 19, 19) != "A10-D10" ||
-     Location::toString(Board::PASS_LOC, 19, 19) != "pass")
-    fail("Location's moves through the protocol's text");
-  if(GameInterface::numLocalKeys<R>() != 3 * enclosure::PASS)
-    fail("Enclosure's local hash keys");
-  if(string(GameInterface::queryPositionField<R>()) != "enclosurePosition")
-    fail("Enclosure's query position field");
+  //No draws at a new game's start: the start stays as it is, and no random number is taken.
+  static_assert(!GameInterface::rules::HasDrawStart<S>::value, "the stub game draws nothing at the start");
+  {
+    const stub::Position start = stub::Position();
+    stub::Position drawn = start;
+    int draws = 0;
+    GameInterface::drawStart<S>(drawn, [&draws]() { draws++; return uint64_t(1); });
+    if(draws != 0 || S::position_text(drawn) != S::position_text(start) || !(S::hash(drawn) == S::hash(start)))
+      fail("the default of drawStart: no draw, and the start as it was");
+  }
+  //The end of a game, by default KataGo's rule, the sign of the margin with komi: the stub game's scores are 0, so
+  //the komi decides. A game's own end is read as it is, at any komi. A draw is a class of its own only in a game that
+  //says so.
+  static_assert(!GameInterface::hasGameEnd<S>() && GameInterface::hasGameEnd<stub::WithGameEnd>(),
+                "the stub game has KataGo's end, and the game with its own end has it");
+  static_assert(!GameInterface::drawsAsNoResult<stub::NoDrawMember>() &&
+                  !GameInterface::drawsAsNoResult<stub::DrawsAsHalfWins>() &&
+                  GameInterface::drawsAsNoResult<stub::DrawsAsNoResult>(),
+                "a draw is no result where the game says so");
+  static_assert(!GameInterface::legalMovesInRows<stub::NoDrawMember>() &&
+                  !GameInterface::legalMovesInRows<stub::NoLegalMovesInRows>() &&
+                  GameInterface::legalMovesInRows<stub::LegalMovesInRows>(),
+                "the stub games have the legal moves in their rows only when they give it");
+  //The classes of a game's endings: none by default, and no class. A game's own class reads the rules' end and the
+  //mover's side: the first player's win is the first player's class 0 and the second player's class 1.
+  static_assert(GameInterface::endingClasses<stub::NoDrawMember>() == 0 &&
+                  GameInterface::endingClasses<stub::WithEndings>() == 2,
+                "a game has the ending classes that it gives");
+  {
+    const GameInterface::GameEnd end = GameInterface::gameEnd<stub::WithGameEnd>(stub::Position(), 0.0);
+    if(GameInterface::endingClass<stub::NoDrawMember>(end, 0) != -1 ||
+       GameInterface::endingClass<stub::NoDrawMember>(end, 1) != -1 ||
+       GameInterface::endingClass<stub::WithEndings>(end, 0) != 0 ||
+       GameInterface::endingClass<stub::WithEndings>(end, 1) != 1)
+      fail("the ending's class: none by default, and the game's own in the mover's view");
+    //The class in the other player's view (ending_class_flip): none by default, the game's own: the mover's class
+    //read by the other player.
+    if(GameInterface::endingClassFlip<stub::NoDrawMember>(0) != -1 ||
+       GameInterface::endingClassFlip<stub::WithEndings>(0) != 1 ||
+       GameInterface::endingClassFlip<stub::WithEndings>(GameInterface::endingClass<stub::WithEndings>(end, 0)) !=
+         GameInterface::endingClass<stub::WithEndings>(end, 1))
+      fail("the ending's class in the other view: none by default, and the game's own");
+  }
+  for(const double komi : {-0.5, 0.0, 0.5, 2.0}) {
+    const GameInterface::GameEnd end = GameInterface::gameEnd<S>(stub::Position(), komi);
+    if(end.result != (komi > 0 ? -1 : komi < 0 ? 1 : 0) || end.kind != -1 || !end.scored)
+      fail("the default of gameEnd: the sign of the margin, no kind, scored");
+    const GameInterface::GameEnd own = GameInterface::gameEnd<stub::WithGameEnd>(stub::Position(), komi);
+    if(own.result != 1 || own.kind != 3 || own.scored)
+      fail("gameEnd of a game with its own end");
+  }
+  //The targets that the game computes itself: by default all but the front's, else the game's own.
+  static_assert(GameInterface::ownTargets<stub::FrontTargets>() == GameInterface::TARGET_OWNERSHIP &&
+                  GameInterface::ownTargets<stub::AllOwnTargets>() == stub::FrontTargets::TARGETS,
+                "the game's own targets: by default all but the front's");
 
   //The stub game: the protocol's text is action_text, read back in any case.
+  int read = -1;
   for(int a = 0; a < 9; a++)
     if(GameInterface::protocolText<S>(a) != S::action_text(a) ||
        !GameInterface::parseProtocolText<S>(Global::toLower(S::action_text(a)), read) || read != a)
@@ -586,10 +561,9 @@ static void checkOptionalMembers() {
   //first player's piece is at A1 (0, 0), the second's at B2 (1, 1). A point's key is
   //keys[state * 9 + (dy + 1) * 3 + (dx + 1)], KataGo's colors: 0 empty, 1 the first player, 2 the second. The five
   //points of the window off the board are left out, as KataGo leaves them out.
-  if(GameInterface::numLocalKeys<S>() != 0 || GameInterface::queryPositionField<S>() != nullptr)
-    fail("the stub game has window keys or a query field");
-  if(GameInterface::localWindow<S>() != 5 || GameInterface::localWindow<R>() != 7)
-    fail("the subtree value bias's window is not KataGo's 5 for the stub game and 7 for Enclosure");
+  static_assert(GameInterface::numLocalKeys<S>() == 0 && GameInterface::queryPositionField<S>() == nullptr &&
+                  GameInterface::localWindow<S>() == 5,
+                "the defaults: no window keys, no query field, and KataGo's window of the subtree value bias, 5");
   Rand rand("testgameinterface window keys");
   Hash128 keys[4 * 9];
   for(Hash128& k : keys)
@@ -613,36 +587,185 @@ static void checkOptionalMembers() {
     fail("the stub game reads a query position field");
 }
 
-static constexpr bool allSymmetriesInOrder() {
-  for(int i = 0; i < SymmetryHelpers::NUM_ALLOWED_SYMMETRIES; i++)
-    if(SymmetryHelpers::ALLOWED[i] != i)
-      return false;
-  return true;
+//The build's game, its rules part G and its encoding part F, through the helpers of the optional members: the value
+//that the game declares, and where it declares none, the default (the stub games' value, which checkDefaults checks).
+//It holds for every game.
+template<class G, class F> static void checkBuildGame() {
+  namespace rules = GameInterface::rules;
+  namespace encoding = GameInterface::encoding;
+  using S = stub::GameRules;
+  using NoMember = stub::NoDrawMember;
+  if constexpr(rules::HasTurnMoves<G>::value)
+    static_assert(GameInterface::turnMoves<G>() == G::TURN_MOVES, "the game's moves a turn");
+  else
+    static_assert(GameInterface::turnMoves<G>() == GameInterface::turnMoves<S>(), "the default moves a turn");
+  if constexpr(rules::HasStandardXSize<G>::value)
+    static_assert(GameInterface::standardXSize<G>() == G::STANDARD_X_SIZE, "the game's standard board's width");
+  else
+    static_assert(GameInterface::standardXSize<G>() == G::MAX_BOARD_LEN, "the default standard board's width");
+  if constexpr(rules::HasStandardYSize<G>::value)
+    static_assert(GameInterface::standardYSize<G>() == G::STANDARD_Y_SIZE, "the game's standard board's height");
+  else
+    static_assert(GameInterface::standardYSize<G>() == G::MAX_BOARD_LEN, "the default standard board's height");
+  if constexpr(rules::HasLocalHash<G>::value)
+    static_assert(GameInterface::numLocalKeys<G>() == G::NUM_LOCAL_KEYS &&
+                    GameInterface::localWindow<G>() == G::LOCAL_WINDOW,
+                  "the game's window keys and window");
+  else
+    static_assert(GameInterface::numLocalKeys<G>() == GameInterface::numLocalKeys<S>() &&
+                    GameInterface::localWindow<G>() == GameInterface::localWindow<S>(),
+                  "the default window keys and window");
+  if constexpr(rules::HasQueryPositionField<G>::value)
+    static_assert(GameInterface::queryPositionField<G>() == G::QUERY_POSITION_FIELD, "the game's query field");
+  else
+    static_assert(GameInterface::queryPositionField<G>() == GameInterface::queryPositionField<S>(),
+                  "the default: no query field");
+  {
+    vector<string> declared;
+    if constexpr(rules::HasSettings<G>::value)
+      declared.assign(std::begin(G::SETTINGS), std::end(G::SETTINGS));
+    if(GameInterface::settingNames<G>() != declared)
+      fail("the build's game's settings are not those that it declares");
+  }
+  if constexpr(encoding::HasDrawsAsNoResult<F>::value)
+    static_assert(GameInterface::drawsAsNoResult<F>() == F::DRAWS_AS_NO_RESULT, "the game's draws");
+  else
+    static_assert(GameInterface::drawsAsNoResult<F>() == GameInterface::drawsAsNoResult<NoMember>(),
+                  "the default draws");
+  if constexpr(encoding::HasLegalMovesInRows<F>::value)
+    static_assert(GameInterface::legalMovesInRows<F>() == F::LEGAL_MOVES_IN_ROWS, "the game's legal moves in rows");
+  else
+    static_assert(GameInterface::legalMovesInRows<F>() == GameInterface::legalMovesInRows<NoMember>(),
+                  "the default: no legal moves in the rows");
+  if constexpr(encoding::HasEndingClasses<F>::value)
+    static_assert(GameInterface::endingClasses<F>() == F::ENDING_CLASSES, "the game's ending classes");
+  else
+    static_assert(GameInterface::endingClasses<F>() == GameInterface::endingClasses<NoMember>(),
+                  "the default: no ending classes");
+  if constexpr(encoding::HasOwnTargets<F>::value)
+    static_assert(GameInterface::ownTargets<F>() == F::OWN_TARGETS, "the game's own targets");
+  else
+    static_assert(GameInterface::ownTargets<F>() == (F::TARGETS & ~GameInterface::FRONT_TARGETS),
+                  "the default own targets: all but the front's");
 }
 
-int main(int argc, char** argv) {
-  if(argc != 2) {
-    fprintf(stderr, "usage: testgameinterface GAMES_FILE\n");
-    return 2;
-  }
-  Board::initHash();
-
-  //The allowed symmetries: all 8 for Enclosure, and a subset as Connect-4's (the identity and the left-right mirror,
-  //symmetry 2). Enclosure's own targets.
-  static_assert(SymmetryHelpers::NUM_ALLOWED_SYMMETRIES == 8 && allSymmetriesInOrder(), "Enclosure allows all 8");
-  constexpr std::array<int, 2> mirror = GameInterface::symmetryList<0x5u>();
-  static_assert(mirror[0] == 0 && mirror[1] == 2 && !GameInterface::hasSymmetry(0x5u, 1) &&
-                  !GameInterface::hasSymmetry(0xFFu, 8) && !GameInterface::hasSymmetry(0xFFu, -1),
-                "the identity and the left-right mirror (Connect-4's), and symmetries out of range");
-  static_assert(GameInterface::encoding::HasTrainingTargets<E>::value &&
-                  (E::TARGETS & ~GameInterface::FRONT_TARGETS) != 0,
-                "Enclosure computes its own targets");
+//Enclosure's values of the optional members, and the front with them. It runs on Enclosure's build only.
+static void checkEnclosureMembers() {
+  static_assert(!ENCLOSURE_BUILD || (GameInterface::rules::HasProtocolText<R>::value &&
+                                     GameInterface::rules::HasLocalHash<R>::value &&
+                                     GameInterface::rules::HasQueryPositionField<R>::value &&
+                                     GameInterface::rules::HasParseQueryPosition<R>::value),
+                "Enclosure has the optional members");
+  //Two edges a turn, a replay that passes at any time (its timeout pass), and the default standard board, its
+  //largest.
+  static_assert(!ENCLOSURE_BUILD || (GameInterface::turnMoves<R>() == 2 && GameInterface::standardXSize<R>() == 19 &&
+                                     GameInterface::standardYSize<R>() == 19),
+                "Enclosure's turn and standard board");
+  const R::Position start = R::Position();
+  vector<int> legal;
+  R::legal_actions(start, legal);
+  const int edge = legal.front();
+  if(!GameInterface::replayTolerates<R>(start, R::PASS_ACTION) || GameInterface::replayTolerates<R>(start, edge) ||
+     GameInterface::replayTolerates<R>(start, -1))
+    fail("the replay's tolerance: Enclosure's pass at any time, and nothing else");
+  //Enclosure keeps the defaults of the other members. Each edge is a move of its own: the time controls and RGSC read
+  //continues_move, and its second edge takes its first edge's search through cheapSearchPerTurn (the next player's
+  //checks, checkTurnGoesOn). No settings, no draws at a new game's start, and KataGo's end of a game: the sign of the
+  //margin with komi. KataGo's draws and endings in the rows, and no legal moves in them.
+  static_assert(!ENCLOSURE_BUILD || (!GameInterface::rules::HasContinuesMove<R>::value &&
+                                     !GameInterface::rules::HasSettings<R>::value &&
+                                     !GameInterface::rules::HasSetSetting<R>::value &&
+                                     !GameInterface::rules::HasDrawStart<R>::value && !GameInterface::hasGameEnd<R>()),
+                "Enclosure's edges are moves, and it has no settings, no draws at the start and KataGo's end");
+  static_assert(!ENCLOSURE_BUILD || (!GameInterface::drawsAsNoResult<E>() && !GameInterface::legalMovesInRows<E>() &&
+                                     GameInterface::endingClasses<E>() == 0),
+                "Enclosure's rows keep KataGo's draws and endings, and no legal moves");
   {
     R::Position other;
     if(R::new_game(9, 9, other) || R::new_game(19, 18, other))
       fail("new_game accepts a board other than 19 x 19");
   }
-  checkOptionalMembers();
+  //The front: Board() is the standard board, and a replayed game passes at any time, while an edge is legal.
+  {
+    Board board;
+    BoardHistory hist(board, P_BLACK, Rules(), 0);
+    if(board.x_size != 19 || board.y_size != 19)
+      fail("Board() is not Enclosure's standard board, 19 x 19");
+    if(hist.isLegal(board, Board::PASS_LOC, P_BLACK) || !hist.isLegalTolerant(board, Board::PASS_LOC, P_BLACK) ||
+       !hist.isLegalTolerant(board, Board::moveLocOfAction(edge), P_BLACK))
+      fail("a replayed game of Enclosure does not pass at any time, or does not play a legal edge");
+  }
+
+  //The protocol's moves as before the interface (letters A to S, with I), its own window keys and window, and its
+  //query field.
+  static_assert(!ENCLOSURE_BUILD || GameInterface::localWindow<R>() == 7,
+                "Enclosure's window of the subtree value bias, 7");
+  const int a10d10 = enclosure::action_between(0, 9, 3, 9);
+  const int s19 = enclosure::action_between(18, 18, 15, 15);
+  int read = -1;
+  Loc loc;
+  if(GameInterface::protocolText<R>(a10d10) != "A10-D10" || GameInterface::protocolText<R>(s19) != "S19-P16" ||
+     R::action_text(s19) == "S19-P16")
+    fail("Enclosure's protocol text is not the form with I (A10-D10, S19-P16)");
+  if(!GameInterface::parseProtocolText<R>("a10-d10", read) || read != a10d10 ||
+     GameInterface::parseProtocolText<R>("A10-E10", read) || GameInterface::parseProtocolText<R>("T1-T2", read) ||
+     GameInterface::parseProtocolText<R>("A10", read) || GameInterface::parseProtocolText<R>("pass", read))
+    fail("Enclosure's protocol parser");
+  if(!Location::tryOfString(" a10-d10 ", 19, 19, loc) || loc != Board::moveLocOfAction(a10d10) ||
+     !Location::tryOfString("Pass", 19, 19, loc) || loc != Board::PASS_LOC ||
+     Location::toString(Board::moveLocOfAction(a10d10), 19, 19) != "A10-D10" ||
+     Location::toString(Board::PASS_LOC, 19, 19) != "pass")
+    fail("Location's moves through the protocol's text");
+  if(GameInterface::numLocalKeys<R>() != 3 * enclosure::PASS)
+    fail("Enclosure's local hash keys");
+  const char* field = GameInterface::queryPositionField<R>();
+  if(field == nullptr || string(field) != "enclosurePosition")
+    fail("Enclosure's query position field");
+}
+
+//The allowed symmetries (SymmetryHelpers::ALLOWED): those of the game's SYMMETRIES, in ascending order.
+static constexpr bool allowedInOrder() {
+  int n = 0;
+  for(int s = 0; s < SymmetryHelpers::NUM_SYMMETRIES; s++) {
+    if(!GameInterface::hasSymmetry(E::SYMMETRIES, s))
+      continue;
+    if(n == SymmetryHelpers::NUM_ALLOWED_SYMMETRIES || SymmetryHelpers::ALLOWED[n] != s)
+      return false;
+    n++;
+  }
+  return n == SymmetryHelpers::NUM_ALLOWED_SYMMETRIES;
+}
+
+int main(int argc, char** argv) {
+  //The fixture's games are Enclosure's: another game's build takes no file.
+  if(argc != (ENCLOSURE_BUILD ? 2 : 1)) {
+    if(ENCLOSURE_BUILD)
+      fprintf(stderr, "usage: testgameinterface GAMES_FILE\n");
+    else
+      fprintf(stderr, "usage: testgameinterface (on the build of %s: the games file is Enclosure's)\n", R::NAME);
+    return 2;
+  }
+  Board::initHash();
+
+  //The allowed symmetries: the game's, all 8 for Enclosure, and a subset as Connect-4's (the identity and the
+  //left-right mirror, symmetry 2). Enclosure's own targets.
+  static_assert(allowedInOrder(), "the allowed symmetries are the game's, in ascending order");
+  static_assert(!ENCLOSURE_BUILD || SymmetryHelpers::NUM_ALLOWED_SYMMETRIES == 8, "Enclosure allows all 8");
+  constexpr std::array<int, 2> mirror = GameInterface::symmetryList<0x5u>();
+  static_assert(mirror[0] == 0 && mirror[1] == 2 && !GameInterface::hasSymmetry(0x5u, 1) &&
+                  !GameInterface::hasSymmetry(0xFFu, 8) && !GameInterface::hasSymmetry(0xFFu, -1),
+                "the identity and the left-right mirror (Connect-4's), and symmetries out of range");
+  static_assert(!ENCLOSURE_BUILD || (GameInterface::encoding::HasTrainingTargets<E>::value &&
+                                     (E::TARGETS & ~GameInterface::FRONT_TARGETS) != 0),
+                "Enclosure computes its own targets");
+  checkDefaults();
+  checkBuildGame<R, E>();
+  if(!ENCLOSURE_BUILD) {
+    printf("the build of %s: the defaults on the stub games and the game's own optional members, %d failures\n",
+           R::NAME, failures);
+    return failures == 0 ? 0 : 1;
+  }
+  checkEnclosureMembers();
 
   //The fixture's games.
   ifstream in(argv[1]);
