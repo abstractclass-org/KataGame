@@ -239,7 +239,8 @@ class MatchPairer {
     NNEvaluator* nnEval;
     SearchParams baseParams;
     //KataGame fork (2026-10-29): whether the rows of this bot's player train (FinishedGameData::diversityTrains).
-    //AZdb's matchmaker trains only the chooser's rows (command/selfplay.cpp). True by default.
+    //AZdb's self-play sets it from AZdb::trains (program/azdbleague.h), which decides whose rows train (the chooser's,
+    //member 0's with diversityMember0TrainsAlways, and both players' in an exact start). True by default.
     bool trains = true;
   };
 

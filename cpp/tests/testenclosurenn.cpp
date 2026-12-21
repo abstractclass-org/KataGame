@@ -120,7 +120,8 @@ static vector<int> latentsOfRows(const string& text, int64_t rows) {
   return out;
 }
 
-// KataGame fork (2026-10-29): AZdb's matchmaker trains only the chooser's rows (FinishedGameData::diversityTrains).
+// KataGame fork (2026-10-29): AZdb trains the rows of the players that AZdb::trains names
+// (FinishedGameData::diversityTrains).
 // The game written again as a game of member 2 (the first player) against member 4: with the first player's rows
 // only, the second's only, and both. The first two hold the rows of their player's moves, each with its member's
 // latent, and together the rows of both. Every row of the game has a whole weight, so that no draw decides a row.
@@ -168,7 +169,7 @@ static void checkChoosersRows(FinishedGameData& data, int inputsVersion, int nnL
        << " of both" << endl;
 }
 
-// KataGame fork (2026-10-29): a player whose rows do not train (MatchPairer::BotSpec::trains, AZdb's chooser) has the
+// KataGame fork (2026-10-29): a player whose rows do not train (MatchPairer::BotSpec::trains, AZdb::trains) has the
 // weight 0 at each of its turns before KataGo spreads the game's weight by surprise, so that its turns take none of it.
 // A game with surprise weights where the second player does not train: its turns have the weight 0, and the first
 // player's weights before their random rounding (targetWeightByTurnUnrounded) sum to its count of turns, each turn's

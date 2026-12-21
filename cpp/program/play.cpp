@@ -2066,8 +2066,8 @@ static void computeValueSurpriseByTurn(
 //stats with those of the new full searches and raises their target weights to what a full-search turn would get,
 //so that they get recorded as full-quality training positions. Does not affect the game itself in any way.
 //KataGame fork (2026-10-29): whether the rows of the turn turnAfterStart of a finished game train: its mover's
-//FinishedGameData::diversityTrains (AZdb trains only the chooser's rows). The turns that do not train have the weight
-//0, take no reanalysis and no excess surprise, so that KataGo's spread of a game's weight by surprise
+//FinishedGameData::diversityTrains (in AZdb's self-play, AZdb::trains decides it). The turns that do not train have
+//the weight 0, take no reanalysis and no excess surprise, so that KataGo's spread of a game's weight by surprise
 //(policySurpriseDataWeight, valueSurpriseDataWeight) gives the game's weight to the turns that train. Their side
 //positions are still searched, because a chain of side positions alternates its players, and the row writer leaves
 //out their rows. Needs the game's endHist.
@@ -2347,7 +2347,7 @@ FinishedGameData* Play::runGame(
     PlayUtils::setKomiWithNoise(extraBlackAndKomi,hist,gameRand);
   }
 
-  //KataGame fork (2026-10-29): whether each player's rows train (MatchPairer::BotSpec::trains, AZdb's chooser).
+  //KataGame fork (2026-10-29): whether each player's rows train (MatchPairer::BotSpec::trains, AZdb::trains).
   gameData->diversityTrains[Board::indexOfPlayer(P_BLACK)] = botSpecB.trains;
   gameData->diversityTrains[Board::indexOfPlayer(P_WHITE)] = botSpecW.trains;
   gameData->bName = botSpecB.botName;

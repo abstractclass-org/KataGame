@@ -189,11 +189,11 @@ static bool rgscAfterGame(
 //KataGame fork (2026-10-29): AZdb in self-play (program/azdbleague.h; the engine repository's
 //games/blueprints/docs/research/diversity-players.md, "The matchmaker and one trainer"). With diversityMembers =
 //AZdb::NUM_MEMBERS, each game's members come from PSRO-NASH, each player's search plays its member
-//(SearchParams::diversityMember), only the chooser's rows train, and the league (the table of results, ψ, μ and σ)
-//lives in diversityStateFile, which a restart reads again. A game that starts from a state of RGSC's buffer, either
-//buffer, is member 0 against itself (AZdb::restartMatch), and so by default is a game from the file of people's
-//positions or of hint positions. The league takes nothing from these exact starts (AZdb::startMatch). Without it
-//(diversityMembers = 1, the default), member 0 plays alone, as before.
+//(SearchParams::diversityMember), the rows that AZdb::trains names train, and the league (the table of results, ψ,
+//μ and σ) lives in diversityStateFile, which a restart reads again. A game that starts from a state of RGSC's
+//buffer, either buffer, is member 0 against itself (AZdb::restartMatch), and so by default is a game from the file
+//of people's positions or of hint positions. The league takes nothing from these exact starts (AZdb::startMatch).
+//Without it (diversityMembers = 1, the default), member 0 plays alone, as before.
 //- diversityStateFile: the league's file. diversitySeedFile: the seed of μ and σ (games/blueprints/runs/
 //  diversity_seed.json), needed while the league's file does not exist.
 //- diversityL0: ℓ0, the distance at which a member's reward is 0.

@@ -1500,7 +1500,7 @@ void TrainingDataWriter::writeGame(const FinishedGameData& data) {
       data.intrinsicBByTurn.empty() ? NULL : data.intrinsicBByTurn.data(), intrinsicTargets);
   }
   auto memberOf = [&](Player pla) { return diversityRows ? data.diversityMembers[Board::indexOfPlayer(pla)] : 0; };
-  //KataGame fork (2026-10-29): only the rows of the players that train (AZdb's chooser), main rows and side rows.
+  //KataGame fork (2026-10-29): only the rows of the players that train (AZdb::trains), main rows and side rows.
   auto trains = [&](Player pla) { return data.diversityTrains[Board::indexOfPlayer(pla)]; };
 
   Board board(data.startBoard);
