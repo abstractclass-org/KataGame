@@ -45,10 +45,11 @@ def prefix_of(state_dict):
     return keys[0][:-len(ANCHOR)]
 
 
-# Each pair of heads: its config key, the module names of its heads, and the backup's suffix.
+# Each pair of heads: its config key (the one that train.py's -heads sets for a new model: modelconfigs.HEADS), the
+# module names of its heads, and the backup's suffix.
 PAIRS = {
-    "regret": ("regret_heads", (".regret_value.", ".regret_ranking."), ".before-regret"),
-    "swing": ("swing_heads", (".swing_value.", ".swing_ranking."), ".before-swing"),
+    "regret": (modelconfigs.HEADS["regret"], (".regret_value.", ".regret_ranking."), ".before-regret"),
+    "swing": (modelconfigs.HEADS["swing"], (".swing_value.", ".swing_ranking."), ".before-swing"),
 }
 
 

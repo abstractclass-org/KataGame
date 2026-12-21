@@ -428,7 +428,8 @@ This section lists them so that a reader sees them as choices. "On" and "off" de
   - **Wait for new data: 300 s, KataGo's.** When the train bucket is spent, or too few files remain to fill a
     subepoch, KataGo's trainer waits a fixed 5 minutes. Then it looks for a new shuffle again. The fork makes this
     wait a setting, `-wait-for-data-seconds` (default 300). It is the fork's only change to how `train.py` trains (its
-    other flags, `-game` and `-inputs-version`, name the model's game and inputs: GAMES.md, "The trainer's module").
+    other flags, `-game`, `-inputs-version` and `-heads`, name the model's game, its inputs and its extra heads:
+    GAMES.md, "The trainer's module").
     It changes no method, only how soon the trainer looks again. A trainer that a script feeds one window at a time
     needs a wait of seconds. The other waits stay fixed: 30 s while no new shuffle is ready, and 5 minutes under
     `-max-train-steps-since-last-reload`.

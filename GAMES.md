@@ -980,6 +980,11 @@ canonical order of its labels, V14 AZdb's latent after V13's global inputs, V15 
 of far reach. The config's `"intrinsic_head"` gives the model AZdb's intrinsic value head, whose loss is the squared
 error on the rows' C80-83, weighted as the value's loss.
 `train.py -inputs-version 9` gives a new model V9's inputs (Connect-4's run). A checkpoint keeps its version.
+`train.py -heads regret,intrinsic` gives a new model its extra heads, by the names of `modelconfigs.HEADS`: `regret`
+(RGSC's regret value and ranking heads), `swing` (RGSC's swing pair, with `regret`), `intrinsic` (AZdb's intrinsic
+value head, above) and `ending` ("The targets of one ending"), each with its config key. A checkpoint keeps its
+heads. `python/enclosure_add_regret_heads.py` gives a checkpoint trained before RGSC's regret pair, or with `--swing`
+its swing pair.
 `python/add_extended_inputs.py CHECKPOINT OUT -inputs-version 10` gives a checkpoint of V9 the extended inputs as zero
 input channels of the first convolution and zero columns of `linear_global`, in the model, the SWA model and the
 optimizer's state, so that its network computes what it did until training moves them (Blueprints' bpj3 from bpj2).

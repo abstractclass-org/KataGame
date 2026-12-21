@@ -57,3 +57,12 @@ def test_the_rgsc_tools_read_each_sources_own_heads():
 def test_an_unknown_head_and_swing_without_regret_are_refused(text):
     with pytest.raises(ValueError):
         modelconfigs.parse_heads(text)
+
+
+def test_the_add_tool_takes_its_pairs_config_keys_from_heads():
+    # enclosure_add_regret_heads.py adds a pair of heads to a checkpoint trained before: each pair's config key is the
+    # one that -heads sets for a new model (modelconfigs.HEADS), and the keys are the same as they were.
+    import enclosure_add_regret_heads as add
+    keys = {pair: key for pair, (key, _, _) in add.PAIRS.items()}
+    assert keys == {"regret": "regret_heads", "swing": "swing_heads"}
+    assert all(modelconfigs.HEADS[pair] == key for pair, key in keys.items())
