@@ -211,7 +211,8 @@ static bool rgscAfterGame(
 //- diversityMember0TrainsAlways (abscls-hqyw.17): member 0's rows train in every game that member 0 plays, also where
 //  another member is the chooser of a game from the normal start (AZdb::trains), so that member 0 learns from its
 //  games against the other members. The chooser's rows train as before, and member 0's ψ still moves at its own sides
-//  as the chooser only. false by default: only the chooser's rows train.
+//  as the chooser only. false by default: from a normal start, only the chooser's rows train. Every exact start
+//  trains both players' rows.
 //- The search's λ of members 1 to 4 is the search parameter diversityLambda.
 struct AZdbSettings {
   bool enabled = false;
