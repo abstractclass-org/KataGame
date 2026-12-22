@@ -350,17 +350,37 @@ rule:
 | Constant | KataGo (s = 1) | Scales by | Why KataGo selected it |
 |---|---|---|---|
 | Output multipliers: score mean, stdev, lead, short-term scores | 20 | s | The paper, A.5: "an arbitrary reasonable scaling factor so that on typical data the neural net would only need to output values around unit scale" |
-| Short-term score error multiplier | 150 (squared points) | s² | The same aim, for a squared error (model version 13 rescaled it) |
+| Short-term score error multiplier | 150 (squared points) | s² | The same aim, for a squared error. It was 30, and [bd52a634](https://github.com/lightvector/KataGo/commit/bd52a634) made it 150 ("shift stscore error scaling", model version 13). No reason found for 150. |
 | Score distribution range, score target cap | ±(361 + 60) points | s, on the game's largest board: ±(`MAX_BOARD_LEN²` + 60) × s | The paper, A.5: "an upper bound for the plausible final score difference", the board's area plus 60 for komi |
 | Score distribution bins | 1 point wide | s: 2 × (`MAX_BOARD_LEN²` + 60) bins, s points wide | The same bound, in bins of one point |
-| Q-value score storage in int16 | × 60 | ÷ s | × 60 keeps ±421 within 32,000 at a precision of 1/60 point |
-| Huber deltas: score mean, lead, stdev, q-value score, short-term score | 12, 8, 10, 12, 12 | s | A code comment: Huber is "meanlike locally and ... medianlike for very large possible losses". The specific deltas: source not found yet. The paper's first version used 10. |
-| Huber delta: short-term score error | 100 (squared points) | s² | As above, in squared points |
-| Floor of the irreducible error: short-term score | 1e-4 (squared points) | s² | A regulariser: a hundredth of a point, squared |
-| Loss weights: score mean, lead, stdev, short-term score, q-value score | 0.0015, 0.006, 0.001, 0.0004, 0.0008 | ÷ s² | Source not found yet. The paper's first version used 0.004 for the self-predictions. The division keeps each term's share of the total loss, whatever the first reason. |
-| Loss weight: short-term score error | 0.00002 | ÷ s⁴ | A loss of the fourth degree |
-| Score distribution pdf and cdf losses | 0.02 each | none | Over bins, not points (the paper: pdf and cdf 0.02) |
+| Q-value score storage in int16 | × 60 | ÷ s | "We need to pack this down to 16 bits" ([8990f6cd](https://github.com/lightvector/KataGo/commit/8990f6cd)). No reason found for 60. Our reading: ±421 × 60 = ±25,260 fits the clamp of ±32,000, at a precision of 1/60 point |
+| Huber deltas: score mean, lead, stdev, q-value score, short-term score | 12, 8, 10, 12, 12 | s | A code comment: Huber is "meanlike locally and ... medianlike for very large possible losses". The paper, on its deltas of 10: a Huber loss "avoids some cases of divergence in training due to large errors just after initialization". The commits that set today's values: score mean [367ab1ae](https://github.com/lightvector/KataGo/commit/367ab1ae), lead [6e7d25c4](https://github.com/lightvector/KataGo/commit/6e7d25c4), stdev [ff89db08](https://github.com/lightvector/KataGo/commit/ff89db08), q-value score [c2aa06f7](https://github.com/lightvector/KataGo/commit/c2aa06f7), short-term score [15c23dc8](https://github.com/lightvector/KataGo/commit/15c23dc8). No reason found for the values (searched: the list below). |
+| Huber delta: short-term score error | 100 (squared points) | s² | Set by [15c23dc8](https://github.com/lightvector/KataGo/commit/15c23dc8) with the change to squared points. No reason found for the value. Our reading: an error of 10 points, squared |
+| Floor of the irreducible error: short-term score | 1e-4 (squared points) | s² | "Even if the training target is 0, add a tiny bit of irreducible error for regularizing the prediction, one hundredth of a point" ([bd52a634](https://github.com/lightvector/KataGo/commit/bd52a634)) |
+| Loss weights: score mean, lead, stdev, short-term score, q-value score | 0.0015, 0.006, 0.001, 0.0004, 0.0008 | ÷ s² | The commits that set today's values: score mean and short-term score [15c23dc8](https://github.com/lightvector/KataGo/commit/15c23dc8), lead [76401259](https://github.com/lightvector/KataGo/commit/76401259), stdev [5c35da81](https://github.com/lightvector/KataGo/commit/5c35da81), q-value score [3099bf7f](https://github.com/lightvector/KataGo/commit/3099bf7f). No reason found for the values (searched: the list below). The paper used 0.004 for the self-predictions. The division keeps each term's share of the total loss, whatever the first reason. Upstream's q-value score weight is 0.01 since [b12e6aea](https://github.com/lightvector/KataGo/commit/b12e6aea), which also corrects the loss (below). |
+| Loss weight: short-term score error | 0.00002 | ÷ s⁴ | Set by [e9329767](https://github.com/lightvector/KataGo/commit/e9329767). No reason found for the value. A loss of the fourth degree |
+| Score distribution pdf and cdf losses | 0.02 each | none | Over bins, not points (the paper: pdf and cdf 0.02). [76401259](https://github.com/lightvector/KataGo/commit/76401259) set them back to 0.02 from 0.015. No reason found for the value |
 | GTP resignation (`command/gtp.cpp`, `shouldResign`): the bound on the score, the handicap test, the buffer below schedule | 361, 0.9, 5 points | s | The board's area as the largest score, and "Always require at least a 5 point buffer" before a handicap game resigns. Only GTP play uses them. |
+
+**Where the values come from.** KataGo's author set the deltas and the weights by hand, in small steps. The commit
+messages say what changed ("Adjust huber loss a bit", "Bump lead loss", "Reweight aux losses") and give no reason.
+"No reason found" covers these sources: KataGo's whole Git history (`git log -G` on the names and on the values),
+its documents and configs, the paper's five versions, the release notes, and the GitHub issues and discussions. The
+engine repository's `games/enclosure/docs/decisions/inputs-and-targets.md`, "Where KataGo's score constants come
+from", lists each step of each value.
+
+**What carries over.** The rule needs no reason for a value: Huber(s·x, s·δ) = s² · Huber(x, δ). A game whose score
+errors are Go's times s thus gets KataGo's balance of the losses exactly. It gets no more than that: the values are
+a hand-set balance for Go, not an optimum for another game. Two values need care:
+
+- **The lead's weight belongs to a share of rows.** Only a row with a lead target has a lead loss. KataGo's 8-GPU
+  configs have had an `estimateLeadProb` of 0.45 to 0.55 since the weight's tuning, and kata1 has 0.40. The 0.05 of
+  `selfplay1.cfg` came with the message "Avoid users spending too much compute training lead"
+  ([f9870e9b](https://github.com/lightvector/KataGo/commit/f9870e9b)). At 0.05, the lead's
+  loss has 8 to 11 times less weight in the total than in KataGo's own runs.
+- **The q-value score's 0.0008 belongs to a faulty loss.** The loss multiplies by √visits twice, here too
+  (`loss_qvalues_samplewise`). Upstream corrected it in [b12e6aea](https://github.com/lightvector/KataGo/commit/b12e6aea)
+  and changed the weight to 0.01 (release 1.19.0). Take both changes together, before a network predicts q-values.
 
 The paper's base weights, for reference: value 1.5, policy 1.0, opponent policy 0.15, ownership 1.5/b², score pdf and
 cdf 0.02 each, L2 3e-5. The search's score utility unit is a separate constant (`SCORE_UNIT`), since one scale for both
