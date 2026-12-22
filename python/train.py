@@ -2193,6 +2193,11 @@ def _main_impl(rank: int, world_size: int, args, multi_gpu_device_ids, readpipes
                 if os.path.exists(savepath):
                     logging.info("NOT saving model, already exists at: " + savepath)
                 else:
+                    # KataGame fork (abscls-9mwn): a trainer killed in the middle of this export left the folder, and
+                    # the trainer that resumes from its checkpoint comes to the same export again.
+                    if os.path.isdir(savepathtmp):
+                        logging.info("Removing the leftover of a killed export: " + savepathtmp)
+                        shutil.rmtree(savepathtmp)
                     os.mkdir(savepathtmp)
                     logging.info("SAVING MODEL FOR EXPORT TO: " + savepath)
                     # skip_optimizer: export only needs weights, and this save runs on
