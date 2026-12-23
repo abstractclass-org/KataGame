@@ -325,7 +325,7 @@ flowchart TD
 
 - **Outcome.** Win, loss and no-result logits as KataGo's. The fork never sets no-result. Its rules take KataGo's
   area-scoring branch, which sets that output to zero, so win and loss share the probability.
-- **Scores** are final margins (red minus blue, as `finalWhiteMinusBlackScore`). The multipliers that
+- **Score outputs** describe the final margin (red minus blue, as `finalWhiteMinusBlackScore`). The multipliers that
   keep outputs near unit scale are 12 times KataGo's (240 for score mean, stdev and lead). The variance-time
   multiplier is scaled by game length (x 0.366, provisional). Loss weights and Huber deltas follow the same rule
   (ENCLOSURE.md, "Score scale").

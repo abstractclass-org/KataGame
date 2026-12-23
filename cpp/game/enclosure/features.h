@@ -54,7 +54,7 @@ struct HopNeighbours {
 };
 inline const HopNeighbours hop_neighbours;
 
-// Hop distances from `player`'s points (heuristic.hops): a hop is an edge of
+// Hop distances from `player`'s points (heuristic.hops): a hop is a candidate edge of
 // Chebyshev length <= 3 crossing at most one enemy edge. dist[x * SIZE + y].
 // With turn_reach (owner, 2026-10-03, the turn-safe plane): also the points `player` can start a cut from in its coming
 // turn of turn_edges edges, as a by-product of the first layer: its points, and with two edges the points one hop
@@ -91,7 +91,7 @@ inline void hop_distances(const Position& p, int player, int* dist, const std::v
 }
 
 // Per edge of `player` (in p.edges order): can the enemy not cut it?
-// (planes.solid_edges) No on-board edge with an end the enemy reaches
+// (planes.solid_edges) No on-board candidate edge with an end the enemy reaches
 // crosses that edge and no other edge of the player.
 // With turn_safe (the turn-safe plane): also, per edge, whether the enemy cannot cut it in its coming turn: guarded
 // (turn_guarded) or no cutting edge with an end in opp_turn_reach. That reach lies within the full reach, so one
