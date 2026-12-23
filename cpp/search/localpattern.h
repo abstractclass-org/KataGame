@@ -22,7 +22,7 @@ struct LocalPatternHasher {
 
   //KataGame fork: loc is a move. The window (xSize by ySize points) is centred on the move's point
   //(GameEncoding::action_point) and hashes the position near it: the game's local_hash (Enclosure's: every edge
-  //of either player with an endpoint inside it, and whether it is protected; ENCLOSURE.md, "Subtree value bias"),
+  //of either player with an endpoint inside it, and whether it is invincible; ENCLOSURE.md, "Subtree value bias"),
   //else the pieces in the window, as KataGo hashes stones (GameInterface::localHash).
   Hash128 getHash(const Board& board, Loc loc, Player pla) const;
 

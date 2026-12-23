@@ -6,7 +6,7 @@
 //   {"action": "load_model", "path"?, "name", "settings"}
 //                                                     a network: the file at "path" (the native engine), else the
 //                                                     model buffer; settings override the base settings
-//   {"action": "describe", "position", "moves"}      the position for a board: edges, nodes, regions, legal moves, and
+//   {"action": "describe", "position", "moves"}      the position for a board: edges, points, regions, legal moves, and
 //                                                     "check": whether "position" could occur in a game, with reasons
 //                                                     (position_check.h); an analysis of one that cannot is refused
 //   {"action": "describe_game", "position", "moves", "from"?}
@@ -307,7 +307,7 @@ json positionCheck(const enclosure::Position& start) {
   return {{"possible", reasons.empty()}, {"reasons", reasons}};
 }
 
-// The fields of a position that a board shows: describe's, without the nodes, the legal moves and the check.
+// The fields of a position that a board shows: describe's, without the points, the legal moves and the check.
 json boardFields(const enclosure::Position& p) {
   json regions = json::object(), areas = json::array(), edges = json::object();
   for(int side = 0; side < 2; side++) {
@@ -358,7 +358,7 @@ json describe(const json& q) {
   return reply;
 }
 
-// The opponent's edge that a move from "before" to "after" cut, or null. A move removes at most one opponent edge and
+// The enemy edge that a move from "before" to "after" cut, or null. A move removes at most one enemy edge and
 // adds none.
 json cutEdge(const enclosure::Position& before, const enclosure::Position& after) {
   const int enemy = 1 - before.player;
@@ -372,7 +372,7 @@ json cutEdge(const enclosure::Position& before, const enclosure::Position& after
 
 // Every position of a game in one request (learn-enclosure's request 18): "position" and "moves" as describe's, played
 // once. "from" (default 0) is the first position in the reply: 0 is the position before the moves, k the position after
-// k moves. Each position has the board's fields (boardFields) and "cuts": the opponent's edge that the move to it cut,
+// k moves. Each position has the board's fields (boardFields) and "cuts": the enemy edge that the move to it cut,
 // as play gives it (null for the position before the moves).
 json describeGame(const json& q) {
   int from = 0;
@@ -617,8 +617,8 @@ void dropGoFields(json& j) {
 // games/enclosure/docs/design/06-ownership-and-spatial-targets.md), for "includeWeakWalls" and "includeFutureNodes":
 // one evaluation of the root, with the root's inputs and the symmetry of its cache key (the root's own with
 // nnSymmetryFromHash, the default), not the search (design 04, "The root's maps"). Called after setPosition. NNOutput::auxMap holds them raw from the mover's side, point (x, y) at y * nnXLen + x of each
-// channel: 0-1 the points 8 and 32 edges later (tanh: +1 the mover's point, -1 the opponent's), 4-6 the edges
-// that get cut (softmax: no cut, a cut of the mover's edge, a cut of the opponent's). Each map is a list of the 361
+// channel: 0-1 the points 8 and 32 edges later (tanh: +1 the mover's point, -1 the enemy's), 4-6 the edges
+// that get cut (softmax: no cut, a cut of the mover's edge, a cut of the enemy's). Each map is a list of the 361
 // points, y * 19 + x (row 1 first), as the ownership:
 //   "weakWalls": {"b", "r"}: at each point of the player's edges (their ends and the points they pass through), the
 //                chance that an edge of the player's there is cut before the game ends; null at the other points.

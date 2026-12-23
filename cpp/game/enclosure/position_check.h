@@ -147,8 +147,8 @@ inline std::vector<Reason> check(const Position& p) {
                         plural(maxInvincible, "edge") + ", not " + std::to_string(invincible.size()) + " protected.",
            invincible);
   else if (!invincible.empty() && (n % 2 == 1 || n >= MAX_MOVES)) {
-    // No edge of the opponent's has been cut since its last turn: each of that turn's edges started at an end of an
-    // older opponent edge, or of the turn's other edge.
+    // No edge of the enemy's has been cut since its last turn: each of that turn's edges started at an end of an
+    // older enemy edge, or of the turn's other edge.
     std::vector<bool> joined(invincible.size(), false);
     for (size_t i = 0; i < invincible.size(); ++i)
       for (const Edge& f : edges[opponent])
@@ -172,7 +172,7 @@ inline std::vector<Reason> check(const Position& p) {
                            std::to_string(BOARD_AREA * ended) + ": " + plural(ended, "turn end") + " of at most " +
                            std::to_string(BOARD_AREA) + " each.", {});
     else if (ended > 0) {
-      // The edges at the last turn end: the mover's without its placed edges; the opponent's, of which the mover's
+      // The edges at the last turn end: the mover's without its placed edges; the enemy's, of which the mover's
       // placed edge may have cut one since, so its area then was at least its area now.
       std::vector<Edge> then;
       for (const Edge& f : edges[side])

@@ -68,7 +68,7 @@ def fit_binary_input_nchw(binaryInputNCHWPacked: np.ndarray, num_bin_features: i
     return fit_global_input_nc(binaryInputNCHWPacked, num_bin_features)
 
 # Enclosure fork (owner, 2026-10-03): valueTargetsNCHW gained C5-6 (the territory income), and C7 (2026-10-14: the
-# next mover's nodes, for the symmetries of policy channel 1, not a target); rows written before have 5 or 7
+# next mover's points, for the symmetries of policy channel 1, not a target); rows written before have 5 or 7
 # channels and are zero-padded (their C69 and C75 flags are 0, so the padding is never read).
 VALUE_TARGETS_NCHW_CHANNELS = 8
 
@@ -456,7 +456,7 @@ def finish_batch(game, inputs_version, symm, binaryInputNCHW, globalInputNC, pol
     if symm is not None:
         # Enclosure fork: one of the game's allowed symmetries, applied by the game (katago/train/games).
         # The policy targets map with the row before the symmetry (Enclosure: an edge moves as an edge,
-        # with each channel's player's nodes, the next mover's from valueTargetsNCHW C7).
+        # with each channel's player's points, the next mover's from valueTargetsNCHW C7).
         policyTargetsNCMove = game.apply_symmetry_policy_targets(policyTargetsNCMove, symm, binaryInputNCHW, globalInputNC, valueTargetsNCHW, globalTargetsNC)
         if qValueTargetsNCMove is not None:
             qValueTargetsNCMove = game.apply_symmetry_policy(qValueTargetsNCMove, symm, binaryInputNCHW, globalInputNC)
@@ -633,7 +633,7 @@ def build_history_matrices(model_config: modelconfigs.ModelConfig, device):
 # landed).
 # Enclosure fork, for input-plane comparisons (2026-10-02): ENCLOSURE_ZERO_INPUT_CHANNELS="200,201,209,210" blanks
 # those spatial input channels in every row read, training and validation alike (feature planes start at 193; per
-# player 9: node, enclosed, solid, reach 1-3, unreached, held ground, its openings). Unset: no change.
+# player 9: its points, enclosed, solid, reach 1-3, unreached, held ground, its openings). Unset: no change.
 ENCLOSURE_ZERO_INPUT_CHANNELS = [int(c) for c in os.environ.get("ENCLOSURE_ZERO_INPUT_CHANNELS", "").split(",") if c]
 
 def apply_history_dropout(game, batch_binaryInputNCHW, batch_globalInputNC, inputs_version):

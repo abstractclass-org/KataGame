@@ -46,7 +46,7 @@ void LocalPatternHasher::init(int x, int y, Rand& rand) {
   }
   //KataGame fork: the game's keys come last, so KataGo's keys keep their values. A caller's later draws from rand
   //come after them (the subtree value bias's ZOBRIST_MOVE_LOCS), so those keep their values only while the game's
-  //count stays the same (Enclosure's 3 x PASS: the edge and protected keys of before the interface).
+  //count stays the same (Enclosure's 3 x PASS: the edge and invincible keys of before the interface).
   zobristGame.resize(GameInterface::numLocalKeys<GameRules>());
   for(size_t i = 0; i<zobristGame.size(); i++) {
     uint64_t h0 = rand.nextUInt64();

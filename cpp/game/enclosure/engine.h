@@ -224,7 +224,7 @@ inline double enclosed_area(const std::vector<Edge>& edges, uint8_t* inside_poin
     vy.push_back(double(p.y) / double(p.d));
     return id;
   };
-  // Points along each segment, with their parameter t in [0, 1].
+  // Points along each edge, with their parameter t in [0, 1].
   std::vector<std::vector<std::pair<double, int>>> along(n);
   for (int i = 0; i < n; ++i) {
     const Edge& e = edges[i];
@@ -256,7 +256,7 @@ inline double enclosed_area(const std::vector<Edge>& edges, uint8_t* inside_poin
       // Parallel edges cannot overlap (no own point may lie inside an own edge).
     }
   }
-  // Sub-edges between consecutive points on each segment.
+  // Sub-edges between consecutive points on each edge.
   const int nv = int(vx.size());
   std::vector<std::vector<int>> out(nv);  // outgoing half-edge ids per vertex
   std::vector<int> from, to;

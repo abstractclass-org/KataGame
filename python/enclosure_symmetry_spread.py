@@ -23,7 +23,7 @@ symmetry's frame and compared with the network's own policy there.
 - winSD: the standard deviation of the mover's win chance over the 8 symmetries, mean over the undecided positions
   (mean win chance 0.1 to 0.9, counted in winPositions). leadSD: the same for the lead in points, over all positions.
 - advWin, advLead: how far the playout doubling advantage's two inputs (V9, model version 18: input 5 is 1, input 6 half
-  the doublings) move the mover's win chance and the lead in points, from the opponent at 8 times the visits (-1.5) to
+  the doublings) move the mover's win chance and the lead in points, from the enemy at 8 times the visits (-1.5) to
   the mover at 8 times (+1.5), mean over the positions, the board as it is (inputs-and-targets.md "V9's judgement").
   None for a network with the V8 inputs.
 

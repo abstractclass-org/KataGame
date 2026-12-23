@@ -271,7 +271,7 @@ def refuse_mixed_global_targets(globalTargetsNCList: list[np.ndarray]) -> None:
                          "own rows only)")
 
 # Enclosure fork (owner, 2026-10-03): valueTargetsNCHW gained C5-6 (the territory income), and C7 (2026-10-14: the
-# next mover's nodes, for the symmetries of policy channel 1, not a target); rows written before have 5 or 7
+# next mover's points, for the symmetries of policy channel 1, not a target); rows written before have 5 or 7
 # channels and are zero-padded (their C69 and C75 flags are 0, so the padding is never read).
 VALUE_TARGETS_NCHW_CHANNELS = 8
 

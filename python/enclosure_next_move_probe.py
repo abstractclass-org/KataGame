@@ -9,7 +9,7 @@ never a legal move and never a correct target. Until 2026-10-14 the trainer mapp
 with the mover's points, so in some symmetries it put the next mover's closing moves on such listings, and the
 networks learned that (games/enclosure/docs/decisions/build.md, "The training's symmetry handling"). For each checkpoint NAME
 (models/ or models_extra/, SWA weights) and symmetry: the main policy's mass on the mover's never-legal listings, and
-the next-move head's on the next mover's, split by who moves next (the opponent after a turn's last edge, the same
+the next-move head's on the next mover's, split by who moves next (the enemy after a turn's last edge, the same
 player after its first). After the fix the next-move head's share should fall towards the main policy's.
 The positions are RUN_DIR/symmetry_positions.npz (enclosure_symmetry_spread.py).
 """

@@ -4,10 +4,10 @@
 //   D10                       a point: column letter A-T without I (x 0-18), row 1-19 (y 0-18, from the bottom)
 //   D10-E11                   an edge: the lower point first (by column, then by row); either order is read
 //   pass                      a timeout pass (the rest of the turn forfeited)
-//   D10-G10x                  a move in a game record: `x` marks a move that cuts an opponent's edge. Readers
+//   D10-G10x                  a move in a game record: `x` marks a move that cuts an enemy edge. Readers
 //                             accept a move with or without it, and refuse it on a move that cuts nothing.
 //   A10-D10 Q10-T10 b1 0/0 0  a position: Blue's edges, Red's edges, the mover and the edges left in its turn,
-//                             the scores (Blue's/Red's), the edge count. `*` marks an invincible edge (the opponent's
+//                             the scores (Blue's/Red's), the edge count. `*` marks an invincible edge (the enemy's
 //                             last turn), `+` a placed edge (the mover's edges of this turn), `-` an empty list.
 //
 // A position holds the rules' state only: its history planes come back empty. Header only, so the game layer, the
@@ -77,7 +77,7 @@ inline std::string move_name(int action) {
   return edge_name(make_edge(ax, ay, ax + OFFS[k].dx, ay + OFFS[k].dy));
 }
 
-// Whether `action` cuts one of the opponent's edges in `p`.
+// Whether `action` cuts one of the enemy's edges in `p`.
 inline bool cuts(int action, const Position& p) {
   if (action == PASS) return false;
   Position after = p;

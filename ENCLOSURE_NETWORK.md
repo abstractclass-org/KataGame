@@ -55,16 +55,16 @@ In order of how much they change the network:
    | KataGo's head | Go target | Enclosure target |
    |---|---|---|
    | Ownership (V x 1) | final ownership | mean region ownership over the remaining turn ends |
-   | Future positions (C x 2) | stones 8 and 32 moves later | nodes 8 and 32 edges later |
+   | Future positions (C x 2) | stones 8 and 32 moves later | each player's points 8 and 32 edges later |
    | Future positions, channels 3-4 (new) | none | each player's territory income per point |
    | Seki (C x 4) | seki / dead stones | which edges get cut before the game ends |
    | Scoring (V x 1) | final area | regions 8 turn ends later |
 
 4. **Two new heads, RGSC's regret value and regret ranking** (Tsai et al., ICLR 2026), in KataGo's value-head shape
    on the detached trunk. They read the trunk and never train it.
-5. **Score constants scaled for Enclosure's scores.** Scores stay in points, but every constant KataGo tuned to Go's
-   point scale is multiplied by 12 (output multipliers 20 to 240, Huber deltas). The score distribution keeps 842
-   bins, each 12 points wide (Go: 1). Go's score-parity term is a no-op (its vector is zero).
+5. **Score constants scaled for Enclosure's scores.** Scores stay as the rules count them, but every constant KataGo
+   tuned to Go's point scale is multiplied by 12 (output multipliers 20 to 240, Huber deltas). The score distribution
+   keeps 842 bins, each 12 wide (Go: 1 point). Go's score-parity term is a no-op (its vector is zero).
 
 The following are **not** differences, though they could look like them:
 - **The board size is always 19 x 19.** The board-size scalings in KataGo's pooling become constants. The value
@@ -155,12 +155,12 @@ flowchart TD
 - **Edge planes.** An edge is set at both ends: at its lower end (the canonical edge's first point) in the plane of
   its offset, and at its upper end in the plane of the opposite offset.
 - **Feature planes, per player:**
-  - 0: the player's nodes.
+  - 0: the player's points, where its edges end.
   - 1: points inside its enclosed regions.
-  - 2: points on its edges that the opponent cannot cut.
+  - 2: points on its edges that the enemy cannot cut.
   - 3-5: points that it reaches in exactly 1, 2 or 3 hops.
   - 6: points that it cannot reach.
-  - 7: the turn-safe plane: points of its edges that the opponent cannot cut in its next turn (V1: held ground).
+  - 7: the turn-safe plane: points of its edges that the enemy cannot cut in its next turn (V1: held ground).
   - 8: empty (V1: openings).
 
   The 4 history planes mark the edges placed 2 to 5 turns ago. The observation's edge planes already carry the
@@ -230,7 +230,7 @@ flowchart TD
 ```
 
 The move's index is the policy entry: `(y x 19 + x) x 48 + offset`, with pass last at 17,328. The point (x, y) is the
-edge's source: the mover's node that it is drawn from, or, for an edge between two of the mover's nodes, its lower
+edge's source: the mover's point that it is drawn from, or, for an edge between two of the mover's points, its lower
 end.
 Offsets run dx, then dy, each from -3 to 3, skipping (0, 0):
 
@@ -277,10 +277,10 @@ flowchart TD
     SK["1x1 conv<br/>C x 4"]
     VO["Win / loss logits<br/>(no result never occurs)"]
     SO["Score mean, stdev, lead, variance time,<br/>short-term values and errors<br/>(score multipliers x 12)"]
-    SBO["Score distribution<br/>842 bins of 12 points"]
+    SBO["Score distribution<br/>842 bins, each 12 wide"]
     OO["Ownership: over the remaining turn ends"]
     SCOO["Regions 8 turn ends later"]
-    FPO["Nodes 8 and 32 edges later,<br/>each player's territory income"]
+    FPO["Each player's points 8 and 32 edges later,<br/>each player's territory income"]
     SKO["Which edges get cut"]
     T -->|"C channels"| V1
     V1 -->|"V channels"| VN
@@ -325,20 +325,20 @@ flowchart TD
 
 - **Outcome.** Win, loss and no-result logits as KataGo's. The fork never sets no-result. Its rules take KataGo's
   area-scoring branch, which sets that output to zero, so win and loss share the probability.
-- **Scores** are in points of the final margin (red minus blue, as `finalWhiteMinusBlackScore`). The multipliers that
+- **Scores** are final margins (red minus blue, as `finalWhiteMinusBlackScore`). The multipliers that
   keep outputs near unit scale are 12 times KataGo's (240 for score mean, stdev and lead). The variance-time
   multiplier is scaled by game length (x 0.366, provisional). Loss weights and Huber deltas follow the same rule
   (ENCLOSURE.md, "Score scale").
-- **Score distribution.** KataGo's 842 bins (2 x (361 + 60)), each 12 points wide, centred at 12 x (bin - 421 + 0.5):
+- **Score distribution.** KataGo's 842 bins (2 x (361 + 60)), each 12 wide, centred at 12 x (bin - 421 + 0.5):
   margins up to ±5,052. The parity term (Go's komi parity) is kept as a no-op.
 - **Ownership (exported)** is the Enclosure ownership target: per point, the mean over the remaining turn ends of +1 inside the mover's regions,
-  -1 inside the opponent's, 0 otherwise.
+  -1 inside the enemy's, 0 otherwise.
 - **Auxiliary heads** (in KataGo's slots, see ENCLOSURE.md, "Spatial targets"):
-  - Future positions, channels 1-2: the mover's and opponent's nodes 8 and 32 edges later, KataGo's loss.
+  - Future positions, channels 1-2: the mover's and the enemy's points 8 and 32 edges later, KataGo's loss.
   - Future positions, channels 3-4 (added later): each player's territory income per point (its enclosed area
     in the unit square around the point, averaged over the remaining turn ends). Binary cross-entropy, weighted as
     ownership. The idea comes from the ownership target of iviazovetskyi's public bot.
-  - Seki slot: per point on an edge, whether no edge there, one of the mover's or one of the opponent's is cut
+  - Seki slot: per point on an edge, whether no edge there, one of the mover's or one of the enemy's is cut
     before the game ends. Cross-entropy over the points on edges.
   - Scoring slot: region occupancy at the 8th turn end later (both players), KataGo's area loss.
 

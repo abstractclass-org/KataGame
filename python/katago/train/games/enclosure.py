@@ -192,10 +192,10 @@ NEXT_POINTS_FLAG = 75   # globalTargetsNC C75: 1 if C7 holds them
 
 def next_mover_points(binary_inputs, global_inputs, value_targets, global_targets):
     """(N, points) bool: the points of policy channel 1's player in the position after the row's move. From
-    valueTargetsNCHW C7 where C75 flags it. Otherwise from the inputs: the opponent's points after a turn's last
+    valueTargetsNCHW C7 where C75 flags it. Otherwise from the inputs: the enemy's points after a turn's last
     edge, the mover's after its first (rows written before C7; a point that the row's own move creates is missing)."""
     player = global_inputs[:, 0].round().long()
-    last_edge = global_inputs[:, 1] < 0.75  # one edge left in the turn (the edges left / 2): the opponent moves next
+    last_edge = global_inputs[:, 1] < 0.75  # one edge left in the turn (the edges left / 2): the enemy moves next
     points = player_points(binary_inputs, torch.where(last_edge, 1 - player, player))
     if value_targets.shape[1] > NEXT_POINTS_PLANE and global_targets.shape[1] > NEXT_POINTS_FLAG:
         n = binary_inputs.shape[0]

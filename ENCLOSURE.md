@@ -31,7 +31,7 @@ A `Loc` names a point or a move, and the moves start after the points (GAMES.md,
     `games.enclosure.rules`), and the site check compares it with the site's own rules code.
 - **The front reaches the position through the members** (GAMES.md, "The rules part"). Two of them keep the meaning
   that the front's code had before the interface:
-  - `pieces` gives KataGo's `colors`: `C_BLACK` where the point is one of Blue's nodes, `C_WHITE` where it is one of
+  - `pieces` gives KataGo's `colors`: `C_BLACK` where the point is one of Blue's points, `C_WHITE` where it is one of
     Red's, and `C_EMPTY` otherwise. So the display and "whose point is this" work as before.
   - `hash` covers the edges by owner, the invincible and placed edges, the edge count, the edges left in the turn and
     the scores. These are the fields that the engine's `same_position` compares. `GameRules` draws the tables from
@@ -110,7 +110,7 @@ corrects new nodes in the same bucket (`docs/KataGoMethods.md`).
 - **`LocalPatternHasher::getHash`** centres a **7×7** window on the edge's source point, which covers the whole edge.
   It hashes every edge of either player with an endpoint in the window (the owner and the exact edge), and whether
   each edge is invincible.
-  - Point colours alone would miss which nodes are joined: a closed wall and four loose nodes would share a bucket.
+  - Point colours alone would miss which points are joined: a closed wall and four loose points would share a bucket.
   - Invincibility has the role of Go's atari flag.
 - **Unchanged:** λ = 0.30 (the self-play config), α, and the last two moves of the key. The mover comes from the
   history.
@@ -249,8 +249,8 @@ can look at it again. The code handles all 8. The game's set of allowed symmetri
   - The encoding part's `sym_edge` and `sym_position` map edges, and `SymmetryHelpers::getSymBoard` maps a board. The
     encoding part's `SymActionMap` maps moves. `SymmetryHelpers::getSymMoveLoc` calls it, and so does
     `SymmetryHelpers::SymActionMap`, which builds it from a `Board`.
-  - Between two of the mover's own nodes, only one direction is listed as legal. So the image move is listed from
-    its far end exactly when that end comes first and is one of the mover's nodes, which the position knows.
+  - Between two of the mover's own points, only one direction is listed as legal. So the image move is listed from
+    its far end exactly when that end comes first and is one of the mover's points, which the position knows.
 - **Root symmetry pruning:** a symmetry is valid when the position (edges, invincible and placed edges) is its own
   image.
 - **Tests:**
@@ -272,24 +272,24 @@ then: win/loss only).
   difference.
   - KataGo's unit is the board's side (sqrtBoardArea, 19: the square root of Go's largest score).
   - Enclosure's largest total score is the largest area, 18 × 18, paid at each of 61 turn ends. So the unit is
-    sqrt(18 × 18 × 61), about 141 points (`Board::scoreUnit`). (iviazovetskyi's bot uses 150.)
+    sqrt(18 × 18 × 61), about 141 (`Board::scoreUnit`). (iviazovetskyi's bot uses 150.)
   - Only the search's score utility and the score values that it reports read the unit (`searchhelpers.cpp`,
     `reportedsearchvalues.cpp`, `searchresults.cpp`, and the dynamic centre's cap in `search.cpp`). The first change
-    missed that cap, which was then 9.5 points in self-play instead of 70.
+    missed that cap, which was then 9.5 in self-play instead of 70.
   - Komi, handicap and old model versions keep sqrtBoardArea.
 - **KataGo's values on top:**
   - Self-play (`selfplay_enclosure.cfg`, which v2a uses, and `selfplay1.cfg`): static 0, dynamic 0.40, centre zero
-    weight 0.25, centre scale 0.50 (about 70 points).
+    weight 0.25, centre scale 0.50 (about 70).
   - Play and analysis (`analysis_example.cfg`, `match_example.cfg`): static 0.10, dynamic 0.30 (centre zero weight
-    0.20, scale 0.75: about 105 points), as upstream's defaults.
+    0.20, scale 0.75: about 105), as upstream's defaults.
 - **The gauntlet's config** (now `analysis_play_enclosure.cfg`)**:** first 0, then KataGo's 0.10 and 0.30, in a new rating pool.
 - The score value tables clamp scores beyond Go's range. With the unit, the scaled scores stay within them.
 
 ## Score distribution bins
 
-842 bins, as in KataGo, each 12 points wide. They cover margins of ±5,052: every margin in `net1`'s self-play, and 99%
-of the full-length human games (the measurements are in `games/enclosure/docs/decisions/build.md`). Larger margins go to the end
-bins. Only the training rows and the Python head use the distribution (step 6).
+842 bins, as in KataGo, each 12 wide (KataGo's: 1 point). They cover margins of ±5,052: every margin in `net1`'s
+self-play, and 99% of the full-length human games (the measurements are in `games/enclosure/docs/decisions/build.md`).
+Larger margins go to the end bins. Only the training rows and the Python head use the distribution (step 6).
 
 ## The network's policy head, export and CPU backend (step 5)
 
@@ -310,7 +310,7 @@ bins. Only the training rows and the Python head use the distribution (step 6).
   there, not from Go's hard-coded 22 and 19.
 - **Go's score parity** stays a no-op (GAMES.md, "The policy head"). Enclosure's last global input is a score (V8) or
   half the playout doubling advantage (V9), not komi.
-- **Score-belief bin centres** are in points: 12 × (bin − 421 + 0.5) (the Enclosure score bins).
+- **Score-belief bin centres** are final margins: 12 × (bin − 421 + 0.5) (the Enclosure score bins).
 - **No result** never occurs (GAMES.md, "Go's features, kept neutral").
 - **Test:** `katagame/python/enclosure_nn_check.py` with the fork's test `testnnoutputs`. The test initialises a b6c96 at
   random. Then it perturbs every parameter and statistic, so that no layer is an identity. It exports the model and
@@ -318,7 +318,7 @@ bins. Only the training rows and the Python head use the distribution (step 6).
   `testnnoutputs` writes the input rows that the network got with its outputs, and PyTorch evaluates the same rows.
   So the test checks the network alone, and `testnninputs` checks the rows against the fixture.
   - The largest differences: policy 6e-6 (relative), value 6e-7, score 4e-6 (in units of the model's score
-    multiplier, 240 points after the score scale below), ownership 7e-6. The tolerance is 1e-3.
+    multiplier, 240 after the score scale below), ownership 7e-6. The tolerance is 1e-3.
   - A model with other weights fails at every position.
   - Until 2026-10-11 PyTorch built its rows from the fixture. These rows stopped matching the C++ rows when the
     turn-safe plane, the edges at both ends and the removal of held ground became the only inputs, so the test
@@ -328,12 +328,12 @@ bins. Only the training rows and the Python head use the distribution (step 6).
   `data_processing_pytorch.py`):
   - point planes and the value targets move as pixels.
   - the edge planes and the policy and q-value targets go through index maps. A stored edge goes to the lower end of
-    its image. A move between two of its player's nodes goes to the lower end of its image. Any other move goes to
+    its image. A move between two of its player's points goes to the lower end of its image. Any other move goes to
     the image of its source.
-  - Each policy channel uses its own player's nodes, before the symmetry: channel 0 and the q-values the mover's
-    (the node feature planes), channel 1 (the next move) the next mover's after the row's move (valueTargetsNCHW
-    C7, flagged by C75; rows written before C7 fall back to the next mover's node plane in the inputs, which lacks a
-    node that the row's own move creates). Until 2026-10-14 channel 1 used the mover's nodes too
+  - Each policy channel uses its own player's points, before the symmetry: channel 0 and the q-values the mover's
+    (feature plane 0 of each player), channel 1 (the next move) the next mover's after the row's move (valueTargetsNCHW
+    C7, flagged by C75; rows written before C7 fall back to the next mover's plane 0 in the inputs, which lacks a
+    point that the row's own move creates). Until 2026-10-14 channel 1 used the mover's points too
     (games/enclosure/docs/decisions/build.md, "The training's symmetry handling").
   - Symmetries have the same numbers as in C++.
   - Test: `katagame/python/enclosure_symmetry_check.py` against `testsymmetry -dump`. For 40 positions × 8 symmetries,
@@ -343,7 +343,7 @@ bins. Only the training rows and the Python head use the distribution (step 6).
 
 ## Score scale (step 6)
 
-**Decided:** scores stay in raw points, and every constant that KataGo tuned to Go's point scale is scaled by
+**Decided:** scores stay as the rules count them, and every constant that KataGo tuned to Go's point scale is scaled by
 `SCORE_SCALE` = 12 (C++ `NNPos::SCORE_SCALE`, Python `SCORE_SCALE` in `katago/train/games/enclosure.py`). This is
 the width of the Enclosure score bins against KataGo's bins of 1 point, from the measured margins. Training then
 weighs every score term exactly as KataGo does on scores of Go's size ("scale-invariant retune"). The rule, and the
@@ -353,7 +353,7 @@ reason for each of KataGo's constants, is for every game (GAMES.md, "The score s
 |---|---|---|
 | Output multipliers: score mean, stdev, lead, short-term scores | 20 | 240 |
 | Short-term score error multiplier | 150 (squared points) | 21,600 |
-| Score distribution range | ±(361 + 60) points | ±5,052 points |
+| Score distribution range | ±(361 + 60) points | ±5,052 |
 | Score target cap | 421 | 5,052 |
 | Q-value score storage in int16 | ×60 | ×5: it keeps ±5,052 within 32,000 |
 | Huber delta: score mean | 12 | 144 |
@@ -378,7 +378,7 @@ reason for each of KataGo's constants, is for every game (GAMES.md, "The score s
   - no-result never occurs.
 - **History dropout** (in KataGo's style), in `data_processing_pytorch.apply_history_dropout`:
   - KataGo's draws (each item stops with probability 0.02, older ones first) on the 4 history planes.
-  - the edge planes of the current and previous turns carry protection, and they are never dropped.
+  - the edge planes of the current and previous turns carry invincibility, and they are never dropped.
   - measured on 200,000 rows: planes kept 98.0 / 96.0 / 94.1 / 92.3 %, against 0.98^k.
 - **Soft-policy mask** (metrics): a move is on the board when its source point is (48 moves per point).
 - **Tests:**
@@ -454,7 +454,7 @@ This section lists them so that a reader sees them as choices. "On" and "off" de
 **Built ("add all of our ideas and just run").** The targets use KataGo's existing slots, so the rows keep
 their format, and old and new rows mix in the shuffle:
 
-- **1. Future nodes** in C2-3: KataGo's future-position code as it is (`board.colors` marks each player's nodes, and
+- **1. Future nodes** in C2-3: KataGo's future-position code as it is (`board.colors` marks each player's points, and
   the boards are one edge apart). The horizons are 8 and 32 edges later. The loss is KataGo's (tanh, squared error,
   [1, 0.25], ÷√area, 0.25), with weight C33 = 1.
 - **2. Edges that get cut** in C1 (the seki slot): +1 / -1 / 0 on points on edges, and 2 on points on no edge.
@@ -468,7 +468,7 @@ their format, and old and new rows mix in the shuffle:
   weight C34 = the value weight.
   - The 1-round horizon is left out on its merits too. The current regions are an input, the future nodes cover 8
     edges ahead, and the ownership target covers the whole game.
-- **C7, not a target** (2026-10-14): the next mover's nodes after the row's move, flagged by C75, for the
+- **C7, not a target** (2026-10-14): the next mover's points after the row's move, flagged by C75, for the
   augmentation of policy channel 1 ("Symmetries" above). The shuffle and the trainer pad older rows to 8 planes.
 - `games/enclosure/tools/check_katago_rows.py` checks the rows (it computes all three again from the engine, and C7).
   `enclosure_rows_check.py` checks KataGo's trainer (every loss finite).
@@ -480,7 +480,7 @@ The design as first written:
 - KataGo's spatial targets that only Go has (seki, future stone positions, final area/territory) get weight 0. Their
   heads stay.
 - **The ownership target:** per point, the mean over the remaining turn ends of +1 inside the mover's regions, −1
-  inside the opponent's, and 0 otherwise.
+  inside the enemy's, and 0 otherwise.
 - We wanted targets specific to Enclosure in place of Go's. The sections below work them out. They were to
   be added one at a time (weight 0 until the arena tested each one).
 
@@ -489,10 +489,10 @@ the future, beyond the one policy and value number per position. Future position
 fixed number of points are "wrong" whatever the board size. The far horizon has a quarter of the weight, because it is
 harder to predict.
 
-### 1. Future nodes (KataGo's future positions, for nodes)
+### 1. Future nodes (KataGo's future positions, for each player's points)
 
-- **Target,** from the side of the row's mover, per point: +1 for one of the mover's nodes, −1 for one of the
-  opponent's, 0 otherwise. The target uses two horizons, near and far. Past the end of the game, the final position
+- **Target,** from the side of the row's mover, per point: +1 for one of the mover's points, −1 for one of the
+  enemy's, 0 otherwise. The target uses two horizons, near and far. Past the end of the game, the final position
   is used.
   - KataGo takes the board 8 and 32 moves later (`trainingwrite.cpp`), which is 4 and 16 rounds of Go. An Enclosure
     round is 2 turns, 4 edges.
@@ -501,8 +501,8 @@ harder to predict.
   - The choice belongs with the other time horizons below.
 - **Head and loss:** KataGo's `futurepos` head (2 channels) and its loss, unchanged: the squared error of tanh, horizon
   weights [1, 0.25], summed and divided by √area, weight 0.25.
-- **What it teaches:** where each side will build next, and which nodes disappear when their edges are cut. It is a
-  spatial summary of the next moves, as in Go.
+- **What it teaches:** where each side will build next, and which points a player loses when their edges are cut. It is
+  a spatial summary of the next moves, as in Go.
 
 ### 2. Edges that get cut (the counterpart of Go's dead stones and seki)
 
@@ -510,20 +510,20 @@ harder to predict.
   classes:
   - no current edge there is cut before the game ends.
   - one of the mover's edges there is cut.
-  - one of the opponent's edges there is cut. (If both, the mover's.)
+  - one of the enemy's edges there is cut. (If both, the mover's.)
 
   An edge counts as cut when that edge is removed, even if an identical edge is placed again later.
 - **Head and loss:** the 3 sign logits of the `seki` head, with cross-entropy per point divided by the board area.
   A plain weight, tuned when tested, replaces KataGo's adaptive seki scaling. That scaling follows how rare seki is,
   which does not carry over.
-- **What it teaches:** which walls are weak. A static input plane cannot show this fragility: protection lasts one
-  turn, and a cut depends on the opponent's reach and tempo.
+- **What it teaches:** which walls are weak. A static input plane cannot show this fragility: an edge is invincible
+  for one turn, and a cut depends on the enemy's reach and tempo.
 
 ### 3. Region occupancy at several horizons (both players together)
 
 - **Point:** a target of next-turn region gain leans greedy. So the target takes both players together,
   over horizons out to the end of the game.
-- **Target,** from the mover's side: per point, +1 inside the mover's regions, −1 inside the opponent's, and 0 in
+- **Target,** from the mover's side: per point, +1 inside the mover's regions, −1 inside the enemy's, and 0 in
   neither or both. The target uses the turn end 1 round and 4 rounds later.
   - The change from now needs no separate target. The current regions are an input (the enclosed feature planes), so
     to predict the future occupancy is to predict the gain and loss of both players at once.
@@ -532,7 +532,7 @@ harder to predict.
 - **Head and loss:** a new 2-channel 1×1 head, like `futurepos`, with the form of its loss (weights [1, 0.25],
   ÷√area). The `scoring` head has only one channel, so it stays at weight 0.
 - **Why not "next turn's gain" alone:** a short horizon rewards whatever closes a region now. The 4-round horizon and
-  the ownership target carry what the opponent does in return.
+  the ownership target carry what the enemy does in return.
 
 **Time horizons: divided by what they measure.**
 
@@ -578,8 +578,8 @@ Game-phase constants:
   Enclosure later.
 
 **Data:** all three targets come from the finished game. Self-play already keeps every position of the game. At the
-end, the writer reads the targets of each row from the positions h rounds later: the nodes, the region masks from the
-engine's `enclosed_area`, and which edges survive.
+end, the writer reads the targets of each row from the positions h rounds later: each player's points, the region
+masks from the engine's `enclosed_area`, and which edges survive.
 
 ## Sizes at 17,329 actions (steps 4-6)
 

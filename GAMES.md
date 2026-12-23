@@ -114,7 +114,7 @@ that game's binary compiles them. A command of the game's own registers itself w
 
 | File | What it is |
 |---|---|
-| `command/enclosureprotocol.cpp`, `.h` | Enclosure's engine protocol (design 04 of the engine repository): the describe action with its edges, nodes and regions, the cut edge, the outcome's text, the position check, the history planes' edges. The WebAssembly module builds it too. |
+| `command/enclosureprotocol.cpp`, `.h` | Enclosure's engine protocol (design 04 of the engine repository): the describe action with its edges, points and regions, the cut edge, the outcome's text, the position check, the history planes' edges. The WebAssembly module builds it too. |
 | `command/enclosureengine.cpp` | The protocol's native command, `katago enclosure-engine` (a `GameCommand`). |
 | `tests/testenclosuresearch.cpp` | The search under two-edge turns, `katago runenclosuretests` (a `GameCommand`). |
 | `tests/enclosure/` | The standalone tests of Enclosure's members through the front (`tests/enclosure/build.sh`). |
@@ -1490,7 +1490,7 @@ is done.
 | `Board(x, y)`, `Board::init`: 19 × 19 only, `enclosure::Position()` | Done: `new_game` (the front's error names `NAME`) |
 | `x_size`, `y_size` | Done: `x_size`, `y_size`, also in `setPosition` |
 | `colors` (`syncFromPosition`) | Done: `pieces` |
-| `pos_hash` (`syncFromPosition`), the Enclosure tables of `initHash` (`ZOBRIST_EDGE_HASH`, `_PROTECTED_`, `_PLACED_`, `_MOVE_COUNT_`, `_MOVES_LEFT_`), `edgeIndex` | Done: `hash`, then `^ ZOBRIST_PLAYER_HASH[nextPla()]` as before. The tables moved to the game, which draws them at its first call. The situation hashes add the player's hash again, so the two cancel: that is the behaviour of before, and a change of it changes the keys. |
+| `pos_hash` (`syncFromPosition`), Enclosure's tables in `Board::initHash` (the edges by owner, the invincible edges, the placed edges, the edge count, the edges left in the turn), `edgeIndex` | Done: `hash`, then `^ ZOBRIST_PLAYER_HASH[nextPla()]` as before. The tables moved to the game (`GameRules::HashTables`), which draws them at its first call. The situation hashes add the player's hash again, so the two cancel: that is the behaviour of before, and a change of it changes the keys. |
 | `legalActions`, `getLegalMoveLocs`, `computeLegalActions`, `bitset<enclosure::PASS + 1>` | Done: `legal_actions`, `bitset<NUM_ACTIONS>`. The cache of the legal set stays in the front. |
 | `isLegal` | Done: `is_legal` before the legal set exists, as before |
 | `nextPla` | Done: `next_player` |

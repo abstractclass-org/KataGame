@@ -347,7 +347,7 @@ struct TrainingWriteBuffers {
   //written before 2026-10-11).
   //C74: Enclosure fork (2026-10-11): the RGSC buffer that the row's game restarted from: 0 none (a normal start, a
   //fork, or RGSC off), 1 the vanilla buffer, 2 the swing buffer. Side positions carry their game's.
-  //C75: Enclosure fork (2026-10-14): 1 if valueTargetsNCHW C7 holds the next mover's nodes (0 in rows with no next
+  //C75: Enclosure fork (2026-10-14): 1 if valueTargetsNCHW C7 holds the next mover's points (0 in rows with no next
   //move, and in rows written before it, which the shuffle pads to 8 channels).
   //C76-79: KataGame fork: the game's own global targets (GameInterface::TargetValues), 0 where the game writes none.
   //Blueprints: C76 who makes the next move (+1 the mover, -1 the opponent, 0 none), C77 the version of its targets.
@@ -375,18 +375,18 @@ struct TrainingWriteBuffers {
   //Enclosure's meanings follow each slot (ENCLOSURE.md, "Spatial targets").
   //C0: Final board ownership [-1,1], from the perspective of the player to move. All 0 if C27 has weight 0.
   //    Enclosure fork: the future occupancy (the mean over the turn ends after the row of +1 inside the mover's
-  //    regions, -1 inside the opponent's), x 120 ([-120,120]).
+  //    regions, -1 inside the enemy's), x 120 ([-120,120]).
   //C1: Difference between ownership and naive area (such as due to seki). All 0 if C27 has weight 0.
-  //    Enclosure fork: edges that get cut (+1 the mover's, -1 the opponent's, 0 not cut, 2 no edge), if C68.
+  //    Enclosure fork: edges that get cut (+1 the mover's, -1 the enemy's, 0 not cut, 2 no edge), if C68.
   //C2-3: Future board position a certain number of turns in the future. All 0 if C33 has weight 0.
   //C4: Final board area/territory [-120,120]. All 0 if C34 has weight 0. Unlike ownership, takes into account group tax and scoring rules.
   //    Enclosure fork: the region occupancy 4 rounds later (at the 8th turn end after the row), x 120.
   //C5-6: Enclosure fork (owner, 2026-10-03; iviazovetskyi's ownership target): territory income of the player to move
-  //(C5) and of the opponent (C6). Per lattice point, its enclosed area inside the unit square around the point,
+  //(C5) and of the enemy (C6). Per lattice point, its enclosed area inside the unit square around the point,
   //averaged over the turn ends after this row's position, x 120 ([0,120]). All 0 unless C69.
-  //C7: Enclosure fork (2026-10-14): not a target. 1 on each node of the next mover (the player of policy channel 1)
+  //C7: Enclosure fork (2026-10-14): not a target. 1 on each point of the next mover (the player of policy channel 1)
   //in the position after this row's move, 0 elsewhere. The trainer's symmetries list policy channel 1's moves
-  //between two of that player's nodes from their lower end, as C++ does (games/enclosure/docs/decisions/build.md, "The
+  //between two of that player's points from their lower end, as C++ does (games/enclosure/docs/decisions/build.md, "The
   //training's symmetry handling"). All 0 unless C75.
   NumpyBuffer<int8_t> valueTargetsNCHW;
 

@@ -22,7 +22,7 @@ constexpr int PER_PLAYER = 9;
 constexpr int FEATURE_PLANES = 2 * PER_PLAYER + HISTORY_TURNS;  // then the history planes
 constexpr int N_POINTS = SIZE * SIZE;
 
-// Crossing counts of every candidate segment with the given edges (engine.enemy_crossings).
+// Crossing counts of every candidate edge with the given edges (engine.enemy_crossings).
 inline void crossing_counts(const std::vector<Edge>& edges, std::vector<int16_t>& hits) {
   hits.assign(size_t(GRID) * GRID * NOFF, 0);
   for (const Edge& e : edges) {
@@ -54,7 +54,7 @@ struct HopNeighbours {
 };
 inline const HopNeighbours hop_neighbours;
 
-// Hop distances from `player`'s points (heuristic.hops): a hop is a segment of
+// Hop distances from `player`'s points (heuristic.hops): a hop is an edge of
 // Chebyshev length <= 3 crossing at most one enemy edge. dist[x * SIZE + y].
 // With turn_reach (owner, 2026-10-03, the turn-safe plane): also the points `player` can start a cut from in its coming
 // turn of turn_edges edges, as a by-product of the first layer: its points, and with two edges the points one hop
@@ -90,11 +90,11 @@ inline void hop_distances(const Position& p, int player, int* dist, const std::v
   }
 }
 
-// Per edge of `player` (in p.edges order): can the opponent not cut it?
-// (planes.solid_edges) No on-board segment with an end the opponent reaches
+// Per edge of `player` (in p.edges order): can the enemy not cut it?
+// (planes.solid_edges) No on-board edge with an end the enemy reaches
 // crosses that edge and no other edge of the player.
-// With turn_safe (the turn-safe plane): also, per edge, whether the opponent cannot cut it in its coming turn: guarded
-// (turn_guarded) or no cutting segment with an end in opp_turn_reach. That reach lies within the full reach, so one
+// With turn_safe (the turn-safe plane): also, per edge, whether the enemy cannot cut it in its coming turn: guarded
+// (turn_guarded) or no cutting edge with an end in opp_turn_reach. That reach lies within the full reach, so one
 // scan of the edge's cutters answers both questions; it stops once both are settled.
 inline void solid_flags(const Position& p, int player, const int* opp_dist, std::vector<uint8_t>& solid,
                  const std::vector<int16_t>* own_hits = nullptr, const uint8_t* opp_turn_reach = nullptr,
@@ -126,10 +126,10 @@ inline void solid_flags(const Position& p, int player, const int* opp_dist, std:
   }
 }
 
-// The turn-safe plane's turn (owner, 2026-10-03; planes.turn_safe_edges is the Python reference): the opponent's coming
-// turn, against `player`'s edges. It is the current turn when the opponent is to move, else its next, after `player`
+// The turn-safe plane's turn (owner, 2026-10-03; planes.turn_safe_edges is the Python reference): the enemy's coming
+// turn, against `player`'s edges. It is the current turn when the enemy is to move, else its next, after `player`
 // finishes this one (as many edges as remain, at most 2). Returns its edge count; `guarded` gets `player`'s edges the
-// opponent may not cut in it: its invincible edges, or, when it is to move, its edges placed this turn.
+// enemy may not cut in it: its invincible edges, or, when it is to move, its edges placed this turn.
 inline int coming_turn(const Position& p, int player, std::vector<Edge>& guarded) {
   guarded.clear();
   const std::vector<Edge>& marked = p.player == player ? p.placed : p.invincible;
@@ -138,7 +138,7 @@ inline int coming_turn(const Position& p, int player, std::vector<Edge>& guarded
   return p.player == player ? std::min(TURN_EDGES, MAX_MOVES - p.move_count - p.moves_left) : p.moves_left;
 }
 
-// Sets to `value` the entries of the candidate segments crossing any of `edges`, in a crossing-count-shaped array.
+// Sets to `value` the entries of the candidate edges crossing any of `edges`, in a crossing-count-shaped array.
 inline void mark_crossings(const std::vector<Edge>& edges, std::vector<uint8_t>& marks, uint8_t value) {
   for (const Edge& e : edges) {
     int oe = OFF_INDEX[e.bx - e.ax + 3][e.by - e.ay + 3];
@@ -149,7 +149,7 @@ inline void mark_crossings(const std::vector<Edge>& edges, std::vector<uint8_t>&
 
 // Feature planes (planes.feature_planes) as 0/1 bytes, channels last:
 // out[(y * SIZE + x) * FEATURE_PLANES + f].
-// Each player's plane 7 holds the points of its turn-safe edges: those the opponent cannot cut in its coming turn
+// Each player's plane 7 holds the points of its turn-safe edges: those the enemy cannot cut in its coming turn
 // (coming_turn, planes.turn_safe_edges). An edge is invincible for one turn, which the steady-state planes
 // (Solid, the hops, Unreached) ignore; this plane states it for that turn only. Plane 8 stays zero: it held the
 // openings of held ground (a max flow, about 15% of self-play's CPU), which V2 dropped
@@ -161,7 +161,7 @@ inline void feature_planes(const Position& p, uint8_t* out) {
   crossing_counts(p.edges[0], counts[0]);
   crossing_counts(p.edges[1], counts[1]);
   int dist[2][N_POINTS];
-  // guarded[k] are k's edges the opponent may not cut in its coming turn (turn_edges[1 - k] edges); turn_reach[k]
+  // guarded[k] are k's edges the enemy may not cut in its coming turn (turn_edges[1 - k] edges); turn_reach[k]
   // the points k can start a cut from in its coming turn.
   static thread_local std::vector<uint8_t> guard_marks(size_t(GRID) * GRID * NOFF, 0);
   std::vector<Edge> guarded[2];

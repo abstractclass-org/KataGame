@@ -40,7 +40,7 @@ def main():
         assert batch["globalInputNC"].shape == (n, modelconfigs.get_num_global_input_features(model.config))
         assert batch["policyTargetsNCMove"].shape == (n, 2, policy_len(SIZE, POLICY_CHANNELS))
         assert batch["scoreDistrN"].shape == (n, 842)
-        # 8 planes since the next mover's nodes (C7, 2026-10-14); the loader pads files written before (5 or 7).
+        # 8 planes since the next mover's points (C7, 2026-10-14); the loader pads files written before (5 or 7).
         assert batch["valueTargetsNCHW"].shape == (n, 8, SIZE, SIZE)
         model.zero_grad()
         outputs = model(batch["binaryInputNCHW"], batch["globalInputNC"])

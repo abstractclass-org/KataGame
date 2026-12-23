@@ -6,7 +6,7 @@
 For each window (a dir from the loop's shuffle, with train/*.npz), over a sample of its files: the mean target
 weight of the Enclosure spatial targets (future positions: C33; occupancy: C34; cut edges: the ownership weight
 C27 times the C68 flag; territory income: C27 times C69), which is what the reported losses are scaled by
-(they divide by every row), and the final score margin's spread (scoreDistrN, the mover's view, in points).
+(they divide by every row), and the final score margin's spread (scoreDistrN, the mover's view).
 """
 
 import argparse

@@ -311,7 +311,7 @@ static_assert(AZdb::NUM_MEMBERS == NNInputs::NUM_DIVERSITY_MEMBERS, "AZdb's memb
 static int numGlobalTargetChannelsOf(int inputsVersion) {
   return inputsVersion >= 14 ? GLOBAL_TARGET_NUM_CHANNELS_V14 : GLOBAL_TARGET_NUM_CHANNELS;
 }
-//Enclosure fork: KataGo's 5, the territory income (C5-6), the next mover's nodes (C7). KataGame fork: the slots of
+//Enclosure fork: KataGo's 5, the territory income (C5-6), the next mover's points (C7). KataGame fork: the slots of
 //GameInterface::TargetValues.
 static const int VALUE_SPATIAL_TARGET_NUM_CHANNELS = GameInterface::TargetValues::NUM_CHANNELS;
 static const int QVALUE_SPATIAL_TARGET_NUM_CHANNELS = 3;
@@ -1045,7 +1045,7 @@ void TrainingWriteBuffers::addRow(
   }
 
   //Enclosure fork (owner, 2026-10-03): future nodes, KataGo's future-position target as it is: board.colors marks
-  //each player's nodes and the boards are one edge apart, so C2-3 hold the nodes 8 and 32 edges later (KataGo's
+  //each player's points and the boards are one edge apart, so C2-3 hold the points 8 and 32 edges later (KataGo's
   //19x19 numbers, kept as decisions: games/enclosure/docs/decisions/build.md, "Time constants split"). ENCLOSURE.md, 1.
   //KataGame fork: for a game whose TARGETS have them and that leaves them to the front (C2-3, from pieces(), 0 until
   //here). A game's own C2-3 are stored above, and C33 weighs them as KataGo's.
@@ -1077,10 +1077,10 @@ void TrainingWriteBuffers::addRow(
     }
   }
 
-  //Enclosure fork (2026-10-14): C7, not a target: the next mover's nodes in the position after this row's move
+  //Enclosure fork (2026-10-14): C7, not a target: the next mover's points in the position after this row's move
   //(boards[t+1], where policy channel 1's search ran), flagged by C75. The trainer's symmetries need them to list
-  //channel 1's moves between two of that player's nodes from their lower end (games/enclosure/docs/decisions/build.md, "The
-  //training's symmetry handling"): the row's own inputs hold the mover's nodes before the move. KataGame fork: for a
+  //channel 1's moves between two of that player's points from their lower end (games/enclosure/docs/decisions/build.md, "The
+  //training's symmetry handling"): the row's own inputs hold the mover's points before the move. KataGame fork: for a
   //game whose TARGETS have it and that leaves it to the front (C7, from pieces(), 0 until here). A game's own C7 is
   //stored above.
   rowGlobal[75] = (gameTargets & GameInterface::TARGET_NEXT_PIECES) ? 1.0f : 0.0f;

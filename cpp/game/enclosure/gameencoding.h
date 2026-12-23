@@ -73,7 +73,7 @@ struct GameEncoding {
       }
   }
 
-  // Komi enters as a starting score: Red receiving komi K is Red starting K points ahead (scores only add up, and the
+  // Komi enters as a starting score: Red receiving komi K is Red starting at K (scores only add up, and the
   // winner is the sign of the final margin). It goes into the score input of the side it favours.
   static void global_inputs(const Position& p, const GameInterface::InputOptions& options, float* out) {
     p.observation_scalars(out);
@@ -153,7 +153,7 @@ struct GameEncoding {
   };
 
   // C0: the future occupancy (the mean over the turn ends after the row of +1 inside the mover's regions, -1 inside
-  // the opponent's). C1: the edges that get cut. C2-3: the points 8 and 32 edges later. C4: the region occupancy 4
+  // the enemy's). C1: the edges that get cut. C2-3: the points 8 and 32 edges later. C4: the region occupancy 4
   // rounds later. C5-6: the territory income. C7: the next mover's points (ENCLOSURE.md, "Spatial targets").
   static constexpr unsigned TARGETS = GameInterface::TARGET_OWNERSHIP | GameInterface::TARGET_SEKI |
                                       GameInterface::TARGET_FUTURE_PIECES | GameInterface::TARGET_SCORING |
@@ -166,13 +166,13 @@ struct GameEncoding {
     float* occupancy = values;                                         // C0
     float* cut = values + N_POINTS;                                    // C1
     float* regions = values + 4 * N_POINTS;                            // C4
-    float* income[2] = {values + 5 * N_POINTS, values + 6 * N_POINTS};  // C5 the mover's, C6 the opponent's
+    float* income[2] = {values + 5 * N_POINTS, values + 6 * N_POINTS};  // C5 the mover's, C6 the enemy's
     const Position& now = positions(row);
     // The engine's arrays of points are x * SIZE + y, the interface's y * SIZE + x.
     auto enginePoint = [](int x, int y) { return x * SIZE + y; };
 
     // At the turn ends after the row: C0, the future occupancy, the mean of +1 inside the mover's regions and -1
-    // inside the opponent's (0 in neither or both). C5-6, the territory income, the mean of each player's enclosed
+    // inside the enemy's (0 in neither or both). C5-6, the territory income, the mean of each player's enclosed
     // area inside the unit square around each point. C4, the region occupancy 4 rounds later: the same +1 and -1 at
     // the 8th turn end (the last if the game ends sooner).
     uint8_t inside[2][N_POINTS];
@@ -206,7 +206,7 @@ struct GameEncoding {
       }
 
     // C1: the edges that get cut. On each lattice point of an edge of the position now (its ends and the points it
-    // passes through): +1 if one of the mover's edges there is removed later in the game, -1 if one of the opponent's
+    // passes through): +1 if one of the mover's edges there is removed later in the game, -1 if one of the enemy's
     // is (the mover's wins if both), 0 otherwise. 2 on the points on no edge. An edge counts as cut when it is
     // removed, even if an identical edge is placed again later.
     uint8_t onEdge[2][N_POINTS], onCut[2][N_POINTS];
@@ -240,7 +240,7 @@ struct GameEncoding {
   // The width of the score bins against KataGo's bins of 1 point, from the measured margins (ENCLOSURE.md, "Score
   // scale").
   static constexpr double SCORE_SCALE = 12.0;
-  // The largest total score, sqrt(18 * 18 * 61), about 141 points (ENCLOSURE.md, "Score utility").
+  // The largest total score, sqrt(18 * 18 * 61), about 141 (ENCLOSURE.md, "Score utility").
   static constexpr double SCORE_UNIT = 140.5845;
   // Every game has MAX_MOVES edges (Board::TIME_SCALE; games/enclosure/docs/design/08-time-horizons.md in the engine
   // repository).
