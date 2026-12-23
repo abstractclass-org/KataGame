@@ -1,8 +1,8 @@
 #!/bin/bash
 # Stops async_start.sh's parts (their systemd scopes, by name; each process gets SIGTERM: self-play exits
 # cleanly, a trainer loses only the samples since its last save). Usage: async_stop.sh NAMEPREFIX [PART...]
-# With no PART, every running scope of the run (NAMEPREFIX-*.scope): its parts, whatever their names, frozen too, and
-# the failed ones, which can still hold a process (below).
+# With no PART, every running or stopping scope of the run (NAMEPREFIX-*.scope): its parts, whatever their names,
+# frozen too, and the failed ones, which can still hold a process (below).
 # systemd refuses to stop a frozen scope (systemctl --user freeze: the engine repository's GPU guard, a benchmark's
 # pause). A thaw first would let the part run again on a GPU in a bad state, so a frozen scope gets SIGKILL, which
 # reaches frozen processes (cgroup v2). Self-play then loses its rows since its last file and RGSC's buffer since its
@@ -17,7 +17,8 @@ NAMEPREFIX="$1"; shift
 if [[ $# -gt 0 ]]; then
     PARTS="$*"
 else
-    PARTS=$(systemctl --user list-units "$NAMEPREFIX-*.scope" --state=active,failed --no-legend --plain | awk '{print $1}' \
+    PARTS=$(systemctl --user list-units "$NAMEPREFIX-*.scope" \
+        --state=active,activating,deactivating,reloading,failed --no-legend --plain | awk '{print $1}' \
         | sed -e "s/^$NAMEPREFIX-//" -e 's/\.scope$//')
 fi
 # A scope is gone when it is inactive or failed (a scope that is not loaded is inactive). One that stops is
