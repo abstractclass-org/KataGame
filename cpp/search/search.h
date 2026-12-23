@@ -105,7 +105,7 @@ struct Search {
   Loc rootHintLoc;
 
   //External user-specified moves that are illegal or that should be nontrivially searched, and the number of turns for which they should
-  //be excluded. Empty if not active, else of length MAX_ARR_SIZE and nonzero anywhere a move should be banned, for the number of ply
+  //be excluded. Empty if not active, else of length NUM_MOVE_LOCS and nonzero anywhere a move should be banned, for the number of ply
   //of depth that it should be banned.
   std::vector<int> avoidMoveUntilByLocBlack;
   std::vector<int> avoidMoveUntilByLocWhite;

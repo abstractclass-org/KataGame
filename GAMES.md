@@ -282,7 +282,9 @@ These stay declared, with neutral answers, so that their callers compile unchang
   and the games read only its komi.
 - **The search:** the pattern bonus table (`avoidRepeatedPatternUtility`, 0 by default) and anti-mirror (`antiMirror`,
   off by default) remain optional. `getEndingWhiteScoreBonus` returns 0. This disables Go's bonus for filling neutral
-  points, which read ownership at the move's point.
+  points, which read ownership at the move's point. `shouldSuppressPass` is false, for the same reason: Go's rule
+  (`fillDameBeforePass`, under territory scoring) holds a pass back while neutral points are open. No game's search
+  has a pass beside other moves.
 - **The prune of useless root moves** (`rootPruneUselessMoves`) prunes no move of a game. When the opponent's last
   four moves are passes, Go's prune removes each root move on a point of its pass-alive area (`rootSafeArea`).
   `Search::isAllowedRootMove` skips that test for a move `Loc`, which is not a point. A test at the move's point

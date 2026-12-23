@@ -2103,19 +2103,24 @@ static GTPEngine::AnalyzeArgs parseAnalyzeCommand(
       }
       vector<Loc> parsedLocs;
       vector<string> locPieces = Global::split(movesStr,',');
+      //KataGame fork: a game's move text can hold a comma (Blueprints' 1@9,-1), so a piece that is no move takes the next
+      //ones until it is one.
+      string moveText;
       for(size_t i = 0; i<locPieces.size(); i++) {
         string s = Global::trim(locPieces[i]);
         if(s.size() <= 0)
           continue;
+        moveText += (moveText.empty() ? "" : ",") + s;
         Loc loc;
-        if(!tryParseLoc(s,engine->bot->getRootBoard(),loc)) {
-          parseFailed = true;
-          break;
+        if(tryParseLoc(moveText,engine->bot->getRootBoard(),loc)) {
+          parsedLocs.push_back(loc);
+          moveText.clear();
         }
-        parsedLocs.push_back(loc);
       }
-      if(parseFailed)
+      if(!moveText.empty()) {
+        parseFailed = true;
         break;
+      }
 
       //Make sure the same analyze command can't specify both avoid and allow, and allow at most one allow.
       vector<int>& avoidMoveUntilByLoc = avoidPla == P_BLACK ? avoidMoveUntilByLocBlack : avoidMoveUntilByLocWhite;
@@ -2125,7 +2130,7 @@ static GTPEngine::AnalyzeArgs parseAnalyzeCommand(
         parseFailed = true;
         break;
       }
-      avoidMoveUntilByLoc.resize(Board::MAX_ARR_SIZE);
+      avoidMoveUntilByLoc.resize(Board::NUM_MOVE_LOCS);  //KataGame fork: indexed by a move's Loc, past the points
       if(key == "allow") {
         std::fill(avoidMoveUntilByLoc.begin(),avoidMoveUntilByLoc.end(),untilDepth);
         for(Loc loc: parsedLocs) {

@@ -569,6 +569,10 @@ double Search::getEndingWhiteScoreBonus(const SearchNode& parent, Loc moveLoc) c
 
 //Hack to encourage well-behaved dame filling behavior under territory scoring
 bool Search::shouldSuppressPass(const SearchNode* n) const {
+  //KataGame fork: Go's rule reads the ownership at each move's point and beside it, but a game's move is an action, not
+  //a point. Neutral: it suppresses no pass (GAMES.md "Go's features, kept neutral").
+  (void)n;
+  return false;
   if(!searchParams.fillDameBeforePass || n == NULL || n != rootNode)
     return false;
   if(rootHistory.rules.scoringRule != Rules::SCORING_TERRITORY || rootHistory.encorePhase > 0)

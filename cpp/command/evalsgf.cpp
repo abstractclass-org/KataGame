@@ -398,7 +398,7 @@ int MainCmds::evalsgf(const vector<string>& args) {
 
     if(avoidMoves != "") {
       vector<Loc> avoidMoveLocs = Location::parseSequence(avoidMoves,board);
-      vector<int> avoidMoveUntilByLoc(Board::MAX_ARR_SIZE,0);
+      vector<int> avoidMoveUntilByLoc(Board::NUM_MOVE_LOCS,0);  //KataGame fork: indexed by a move's Loc, past the points
       for(Loc loc: avoidMoveLocs)
         avoidMoveUntilByLoc[loc] = 1;
       bot->setAvoidMoveUntilByLoc(avoidMoveUntilByLoc,avoidMoveUntilByLoc);

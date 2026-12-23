@@ -782,7 +782,7 @@ static bool maybeGetValuesAfterMove(
 
   search->setPosition(newNextPla,newBoard,newHist);
   if(avoidLocAfterMove != Board::NULL_LOC) {
-    std::vector<int> avoidMoveUntilByLoc(Board::MAX_ARR_SIZE,0);
+    std::vector<int> avoidMoveUntilByLoc(Board::NUM_MOVE_LOCS,0);  //KataGame fork: indexed by a move's Loc, past the points
     avoidMoveUntilByLoc[avoidLocAfterMove] = 1;
     search->setAvoidMoveUntilByLoc(avoidMoveUntilByLoc,avoidMoveUntilByLoc);
   }

@@ -243,7 +243,8 @@ o..oo.x
         const SearchNode* child = children[i].getIfAllocated();
         if(child == NULL)
           break;
-        if(search->rootSafeArea[children[i].getMoveLoc()] != C_EMPTY)
+        Loc moveLoc = children[i].getMoveLoc();
+        if(moveLoc < Board::MOVE_LOC_BASE && search->rootSafeArea[moveLoc] != C_EMPTY)  //KataGame fork: an array of points
           return true;
       }
       return false;
