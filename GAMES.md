@@ -218,7 +218,8 @@ tests use a Debug build with assertions and `-D_GLIBCXX_ASSERTIONS`, so these er
 `NUM_MOVE_LOCS` or the policy size. Callers that need a point use `action_point`. These callers changed:
 
 - Arrays of `MAX_ARR_SIZE` indexed by a move: `rootSymDupLoc` and `rootSymRepresentativeLoc` (`search.h`), the
-  Zobrist table of the subtree value bias (`subtreevaluebiastable.cpp`), and the pattern bonus table.
+  Zobrist table of the subtree value bias (`subtreevaluebiastable.cpp`), the pattern bonus table, and the avoided moves
+  (`avoidMoveUntilByLoc`) that `analysis.cpp`, `gtp.cpp`, `evalsgf.cpp` and `startposes.cpp` give the search.
 - Arrays of `MAX_ARR_SIZE` that hold one entry for each legal move, which a game can have more of than points:
   `chooseIndexWithTemperature` (`searchhelpers.cpp`), which chooses the played move.
 - Loops over points that list the legal moves: the choosers of a random legal move in `playutils.cpp`. With moves
@@ -227,7 +228,8 @@ tests use a Debug build with assertions and `-D_GLIBCXX_ASSERTIONS`, so these er
   (`searchhelpers.cpp`), and `isAdjacentToPla(moveLoc, ...)`.
 - A point array read at a move: `rootSafeArea` (`search.h`), in Go's prune of useless root moves, which now skips a
   move ("Go's features, kept neutral"). The array is now a `std::vector`, not a raw array, so that
-  `-D_GLIBCXX_ASSERTIONS` catches such a read.
+  `-D_GLIBCXX_ASSERTIONS` catches such a read. The SGF reader (`dataio/sgf.cpp`) reads `superKoBanned` for a point
+  only.
 - `NNPos::locToPos` took both a move and a point. It now takes moves only, and gives the action, which is the policy
   index. A point's spatial index comes from `NNPos::pointToPos`.
 

@@ -2103,12 +2103,12 @@ static GTPEngine::AnalyzeArgs parseAnalyzeCommand(
       }
       vector<Loc> parsedLocs;
       vector<string> locPieces = Global::split(movesStr,',');
-      //KataGame fork: a game's move text can hold a comma (Blueprints' 1@9,-1), so a piece that is no move takes the next
-      //ones until it is one.
+      //KataGame fork: a game's move text can hold a comma (Blueprints' 1@9,-1), so a piece that is no move takes the
+      //next ones until it is one. An empty piece between two moves is skipped, as in Go, but not one inside a move.
       string moveText;
       for(size_t i = 0; i<locPieces.size(); i++) {
         string s = Global::trim(locPieces[i]);
-        if(s.size() <= 0)
+        if(s.size() <= 0 && moveText.empty())
           continue;
         moveText += (moveText.empty() ? "" : ",") + s;
         Loc loc;
