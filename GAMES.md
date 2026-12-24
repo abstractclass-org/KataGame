@@ -273,8 +273,7 @@ next move, whoever plays it. Value targets use the row's player to move.
   `requireTurn`, so a new command needs no guard of its own to keep the engine alive:
   - GTP answers a `TurnRefused` as an error. The commands that print their header first, and those of the browser
     modules, ask `turnError` before the search. The modules have no WebAssembly exceptions, so a throw ends a module.
-    A command that sets the position gives the root the position's player (`setPositionAndRules`), so `fixed_handicap`,
-    which places nothing, does not leave it to White.
+    A command that sets the position gives the root the position's player (`setPositionAndRules`).
   - The analysis engine asks it before each turn's search.
   - A ponder does not start.
   - A tool (`match`, `startposes` and the others) ends with the reason.
@@ -290,6 +289,9 @@ next move, whoever plays it. Value targets use the row's player to move.
 These stay declared, with neutral answers, so that their callers compile unchanged:
 
 - **`Board`:** `ko_loc` is `NULL_LOC`. Go's stone logic (liberties, eyes, captures, ladders) gives neutral answers.
+  `Board::HAS_GO_STONES` is false in every build. What cannot work without Go's stones asks it and is refused with the
+  reason: GTP's handicap commands, `evalsgf` (the SGF reader knows Go's points and stones only) and Go's own tests
+  ("The checks").
 - **`BoardHistory`:** `encorePhase` is 0, `superKoBanned` and `koRecapBlocked` are all false, `hasButton` is false,
   and there are no handicap stones. `passWouldEndPhase` and `passWouldEndGame` are false, and
   `endGameIfAllPassAlive` does nothing. The rules' `Rules` struct is plain data (ko, scoring and tax rules, komi),
@@ -1153,8 +1155,6 @@ GameRules, GameEncoding or GameBot, or list a file of the game's own in game/<ga
   tests/testenclosurenn.cpp:35: names the namespace enclosure: const int nnLen = enclosure::SIZE;
 ```
 
-**The rules part compiles alone.** A program that includes `game/chosenrules.h` builds and runs in a copy of the game
-layer without `gameencoding.h`, `features.h` and `chosengame.h`.
 **KataGo's own tests, `katago runtests`,** run to their end in each game's build. `command/runtests.cpp` holds them in
 two lists, by what each test needs, and not by whether it passes:
 
@@ -1169,6 +1169,8 @@ two lists, by what each test needs, and not by whether it passes:
 Go's tests only (`runsearchtests`, `runnnevalcanarytests` and the others) ends with an error that says so.
 `core/tests/test_runtests.py` of the engine repository checks all of this on any game's binary.
 
+**The rules part compiles alone.** A program that includes `game/chosenrules.h` builds and runs in a copy of the game
+layer without `gameencoding.h`, `features.h` and `chosengame.h`.
 
 **An action is its policy index.** The encoding part's check refuses a game whose `NUM_ACTIONS` is not
 `MAX_BOARD_LEN² × POLICY_CHANNELS + 1`. This is Enclosure with `POLICY_CHANNELS = NOFF - 1`:

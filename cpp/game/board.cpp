@@ -576,8 +576,13 @@ void Board::printBoard(ostream& out, const Board& board, Loc markLoc, const vect
     out << "\n";
   }
   out << "   ";
-  for(int x = 0; x < board.x_size; x++)
-    out << (char)('A' + x) << ' ';
+  //After Z come AA, AB and so on, as in KataGo's: a board can have more columns than letters (Blueprints' view of 67).
+  for(int x = 0; x < board.x_size; x++) {
+    if(x < 26)
+      out << (char)('A' + x) << ' ';
+    else
+      out << (char)('A' + x / 26 - 1) << (char)('A' + x % 26);
+  }
   out << "\n";
 }
 

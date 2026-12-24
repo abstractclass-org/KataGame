@@ -3644,6 +3644,12 @@ bool GTPSession::handleCommand(string line) {
       response = Global::trim(filterDoubleNewlines(sout.str()));
     }
 
+    //KataGame fork (abscls-lvgfw): a game's position takes no stones from outside its moves.
+    else if(!Board::HAS_GO_STONES &&
+            (command == "fixed_handicap" || command == "place_free_handicap" || command == "set_free_handicap")) {
+      responseIsError = true;
+      response = string("Handicap stones are Go's: ") + GameRules::NAME + " has none";
+    }
     else if(command == "fixed_handicap") {
       int n;
       if(pieces.size() != 1) {
