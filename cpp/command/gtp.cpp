@@ -632,7 +632,10 @@ struct GTPEngine {
     hist.setAssumeMultipleStartingBlackMovesAreHandicap(assumeMultipleStartingBlackMovesAreHandicap);
 
     currentRules = hist.rules;
-    bot->setPosition(pla,board,hist);
+    //KataGame fork (abscls-amik): the position's player to move, not pla: fixed_handicap gives White, as in Go. With a
+    //root for the other player, final_score's own search was refused after it had changed the bot's settings.
+    (void)pla;
+    bot->setPosition(hist.presumedNextMovePla,board,hist);
     initialBoard = newInitialBoard;
     initialPla = newInitialPla;
     moveHistory = newMoveHistory;
@@ -1746,55 +1749,12 @@ struct GTPEngine {
     isGenmoveParams = true;
   }
 
+  //KataGame fork (abscls-amik): by the area as the game stands, finished or not, under any rules. These games have no dead
+  //stones to judge. For an unfinished game KataGo searches the ownership and joins it over the stones' chains, but no game
+  //here has chains (Board::next_in_chain is all 0), so that walk never ended.
   vector<bool> computeAnticipatedStatuses() {
     stopAndWait();
-
-    //No playoutDoublingAdvantage or visitCapContempt to avoid bias
-    //Also never assume the game will end abruptly due to pass
-    {
-      SearchParams tmpParams = genmoveParams;
-      tmpParams.playoutDoublingAdvantage = 0.0;
-      tmpParams.visitCapContempt = 0;
-      tmpParams.conservativePass = true;
-      tmpParams.humanSLChosenMoveProp = 0.0;
-      tmpParams.humanSLRootExploreProbWeightful = 0.0;
-      tmpParams.humanSLRootExploreProbWeightless = 0.0;
-      tmpParams.humanSLPlaExploreProbWeightful = 0.0;
-      tmpParams.humanSLPlaExploreProbWeightless = 0.0;
-      tmpParams.humanSLOppExploreProbWeightful = 0.0;
-      tmpParams.humanSLOppExploreProbWeightless = 0.0;
-      tmpParams.antiMirror = false;
-      tmpParams.avoidRepeatedPatternUtility = 0;
-      bot->setParams(tmpParams);
-    }
-
-    //Make absolutely sure we can restore the bot's old state
-    const Player oldPla = bot->getRootPla();
-    const Board oldBoard = bot->getRootBoard();
-    const BoardHistory oldHist = bot->getRootHist();
-
-    Board board = bot->getRootBoard();
-    BoardHistory hist = bot->getRootHist();
-    Player pla = bot->getRootPla();
-
-    int64_t numVisits = std::max(100, genmoveParams.numThreads * 20);
-    vector<bool> isAlive;
-    //Tromp-taylorish statuses, or finished territory game statuses (including noresult)
-    //KataGame fork (abscls-amik): a finished game's under any rules, as in computeAnticipatedWinnerAndScore
-    if(hist.isGameFinished)
-      isAlive = PlayUtils::computeAnticipatedStatusesSimple(board,hist);
-    //Human-friendly statuses or incomplete game status estimation
-    else {
-      vector<double> ownershipsBuf;
-      isAlive = PlayUtils::computeAnticipatedStatusesWithOwnership(bot->getSearchStopAndWait(),board,hist,pla,numVisits,ownershipsBuf);
-    }
-
-    //Restore
-    bot->setPosition(oldPla,oldBoard,oldHist);
-    bot->setParams(genmoveParams);
-    isGenmoveParams = true;
-
-    return isAlive;
+    return PlayUtils::computeAnticipatedStatusesSimple(bot->getRootBoard(),bot->getRootHist());
   }
 
   string rawNNBrief(const std::vector<Loc>& branch, int whichSymmetry) {

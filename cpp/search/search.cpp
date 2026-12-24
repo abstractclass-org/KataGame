@@ -1509,11 +1509,6 @@ bool Search::playoutDescend(
       assert(childrenCapacity > bestChildIdx);
       (void)childrenCapacity;
 
-      //We can only test this before we make the move, so do it now.
-      const bool canForceNonTerminalDueToFriendlyPass =
-        bestChildMoveLoc == Board::PASS_LOC &&
-        thread.history.shouldSuppressEndGameFromFriendlyPass(thread.board, thread.pla);
-
       //Make the move! We need to make the move before we create the node so we can see the new state and get the right graphHash.
       thread.history.makeBoardMoveAssumeLegal(thread.board,bestChildMoveLoc,thread.pla,rootKoHashTable);
       thread.pla = thread.history.presumedNextMovePla;  //Enclosure fork: two-edge turns
@@ -1522,15 +1517,10 @@ bool Search::playoutDescend(
           thread.graphHash, thread.history, thread.pla, searchParams.graphSearchRepBound, searchParams.drawEquivalentWinsForWhite
         );
 
-      //If conservative pass, passing from the root is always non-terminal
-      //If friendly passing rules, we might also be non-terminal
+      //KataGo searches on below a pass that ends the game, from the root with conservativePass and with a friendly pass.
       //KataGame fork (abscls-amik): a pass that ends one of these games ends it for good (Enclosure's last action, with
-      //no legal edge): no move is left below it to search.
-      const bool forceNonTerminal = bestChildMoveLoc == Board::PASS_LOC && thread.history.isGameFinished &&
-        thread.history.turnError(thread.board,thread.pla).empty() && (
-        (searchParams.conservativePass && (&node == rootNode)) ||
-        canForceNonTerminalDueToFriendlyPass
-      );
+      //no legal edge). No move is left below it to search, so the node is terminal, as after any other last action.
+      const bool forceNonTerminal = false;
       child = allocateOrFindNode(thread, thread.pla, bestChildMoveLoc, forceNonTerminal, thread.graphHash);
       child->virtualLosses.fetch_add(1,std::memory_order_release);
 

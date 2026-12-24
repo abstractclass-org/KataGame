@@ -273,6 +273,8 @@ next move, whoever plays it. Value targets use the row's player to move.
   `requireTurn`, so a new command needs no guard of its own to keep the engine alive:
   - GTP answers a `TurnRefused` as an error. The commands that print their header first, and those of the browser
     modules, ask `turnError` before the search. The modules have no WebAssembly exceptions, so a throw ends a module.
+    A command that sets the position gives the root the position's player (`setPositionAndRules`), so `fixed_handicap`,
+    which places nothing, does not leave it to White.
   - The analysis engine asks it before each turn's search.
   - A ponder does not start.
   - A tool (`match`, `evalsgf` and the others) ends with the reason.
