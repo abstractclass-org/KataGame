@@ -632,8 +632,8 @@ struct GTPEngine {
     hist.setAssumeMultipleStartingBlackMovesAreHandicap(assumeMultipleStartingBlackMovesAreHandicap);
 
     currentRules = hist.rules;
-    //KataGame fork (abscls-amik): the position's player to move, not pla: fixed_handicap gives White, as in Go. With a
-    //root for the other player, final_score's own search was refused after it had changed the bot's settings.
+    //KataGame fork (abscls-amik): the position's player to move, not pla. With a root for the other player, final_score's
+    //own search was refused after it had changed the bot's settings.
     (void)pla;
     bot->setPosition(hist.presumedNextMovePla,board,hist);
     initialBoard = newInitialBoard;

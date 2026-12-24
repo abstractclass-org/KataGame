@@ -22,6 +22,7 @@ namespace Tests {
   void runBoardHandicapTest();
   void runBoardStressTest();
   void runBoardReplayTest();
+  void runGameReplayTests();
 
 
   //testboardarea.cpp
@@ -148,6 +149,8 @@ namespace Tests {
   //testmisc.cpp
   void runCollectFilesTests();
   void runLoadModelTests();
+  void runGameClockTests();
+  void runScoreValueTests();
   void runModelDeclarationTests();
 
   //testbook.cpp

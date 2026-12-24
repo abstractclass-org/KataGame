@@ -1160,7 +1160,8 @@ two lists, by what each test needs, and not by whether it passes:
 
 - **The tests of every game** need KataGo's own code only, or positions that they reach by the game's rules: the core
   library, a point's distance, the rules' texts, the symmetries' numbers, the end by ownership, the config parser, and
-  the fork's own (AZdb's matches, the refused searches).
+  the fork's own (AZdb's matches, the refused searches, the undo and the replay of a game, a move's time on a clock, the
+  utility of a score).
 - **Go's own tests** need stones from a diagram, Go's rules, its points as moves, its records or its networks. No build
   runs them, and the output says so. They stay compiled, so that a merge of upstream brings its new tests: put each new
   test in the list that fits it. A test that holds for a game and fails is a fault to mend, not a test of Go's.

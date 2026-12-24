@@ -64,6 +64,9 @@ int MainCmds::runtests(const vector<string>& args) {
   Tests::runRulesTextTests();
   Tests::runNearEndByOwnershipTests();
   Tests::runSymmetryIndexTests();
+  Tests::runGameReplayTests();
+  Tests::runGameClockTests();
+  Tests::runScoreValueTests();
 
   if(runsGoTests(args[0])) {
     Tests::runBoardIOTests();

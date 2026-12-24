@@ -2538,6 +2538,51 @@ Caps 4420 4335
   }
 }
 
+//KataGame fork (abscls-pjbj): runBoardUndoTest and runBoardReplayTest on the game's own moves. In random games, each move
+//is undone, the graph search's hash goes on from move to move, and the history is replayed from its start.
+void Tests::runGameReplayTests() {
+  cout << "Running game replay tests" << endl;
+  Rand rand("runGameReplayTests");
+  const double drawEquivalentWinsForWhite = 0.7;
+  for(int rep = 0; rep<10; rep++) {
+    const int repBound = rand.nextInt(1,5);
+    Board board;
+    BoardHistory hist(board,board.nextPla(),Rules::getTrompTaylorish(),0);
+    const auto hashFromScratch = [&](const BoardHistory& h) {
+      return GraphHash::getGraphHashFromScratch(h, h.presumedNextMovePla, repBound, drawEquivalentWinsForWhite);
+    };
+    Hash128 graphHash = hashFromScratch(hist);
+    while(!hist.isGameFinished) {
+      vector<Loc> legal;
+      board.getLegalMoveLocs(legal);
+      const Loc loc = legal[rand.nextUInt((uint32_t)legal.size())];
+      const Player pla = board.nextPla();
+      const Board before(board);
+      Board recorded(board);
+      const Board::MoveRecord record = recorded.playMoveRecorded(loc,pla);
+      hist.makeBoardMoveAssumeLegal(board,loc,pla,NULL);
+      testAssert(recorded.isEqualForTesting(board));
+      recorded.undo(record);
+      testAssert(recorded.isEqualForTesting(before));
+      graphHash = GraphHash::getGraphHash(graphHash, hist, hist.presumedNextMovePla, repBound, drawEquivalentWinsForWhite);
+    }
+    testAssert(graphHash == hashFromScratch(hist));
+
+    BoardHistory replayed = hist.copyToInitial();
+    Board replayedBoard = replayed.getRecentBoard(0);
+    for(size_t i = 0; i<hist.moveHistory.size(); i++) {
+      testAssert(!replayed.isGameFinished);
+      replayed.makeBoardMoveAssumeLegal(replayedBoard, hist.moveHistory[i].loc, hist.moveHistory[i].pla, NULL);
+    }
+    testAssert(replayedBoard.isEqualForTesting(board));
+    testAssert(replayed.getRecentBoard(0).isEqualForTesting(hist.getRecentBoard(0)));
+    testAssert(replayed.isGameFinished && replayed.winner == hist.winner);
+    testAssert(replayed.finalWhiteMinusBlackScore == hist.finalWhiteMinusBlackScore);
+    testAssert(replayed.presumedNextMovePla == hist.presumedNextMovePla);
+    testAssert(hashFromScratch(replayed) == graphHash);
+  }
+}
+
 void Tests::runBoardReplayTest() {
   cout << "Running board replay test" << endl;
   Rand rand("runBoardReplayTest");
