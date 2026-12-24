@@ -5448,6 +5448,13 @@ Last moves pass pass pass pass H7 G9 F9 H7
     }
   }
 
+}
+
+//KataGame fork (abscls-pjbj): apart from runRulesTests, as they need no board: every game's build reads rules' texts.
+void Tests::runRulesTextTests() {
+  cout << "Running rules text tests" << endl;
+  ostringstream out;
+
   {
     //const char* name = "Test some roundtripping of rules strings";
     vector<Rules> rules = {

@@ -1,8 +1,7 @@
 // KataGame fork (abscls-amik, abscls-9uyl0): no search and no evaluation starts on a finished game, nor for the player
 // who is not to move. Each way to start one is called here by itself, without the checks of GTP and the analysis
 // engine in front of it, so that a new entry point that uses them is safe. The test holds for every game: it plays
-// random legal moves, with KataGo's no-network evaluator (debugSkipNeuralNet). Run by katago runtests, before the Go
-// board's tests, which a game's build does not pass.
+// random legal moves, with KataGo's no-network evaluator (debugSkipNeuralNet). Run by katago runtests.
 
 #include "../tests/tests.h"
 

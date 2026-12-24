@@ -393,7 +393,7 @@ true
   }
 
   {
-    const char* name = "Symmetry composition tests";
+    //Symmetry composition tests
     Board board = Board::parseBoard(9,7,R"%%(
 x.......o
 x.xxo....
@@ -412,9 +412,35 @@ x.xxo....
         Board symBoardCombManual = SymmetryHelpers::getSymBoard(SymmetryHelpers::getSymBoard(board,symmetry1),symmetry2);
         Loc symLocComb = SymmetryHelpers::getSymLoc(loc,board,symmetryComposed);
         Loc symLocCombManual = SymmetryHelpers::getSymLoc(SymmetryHelpers::getSymLoc(loc,board,symmetry1),SymmetryHelpers::getSymBoard(board,symmetry1),symmetry2);
-        out << "Symmetry " << symmetry1 << " + " << symmetry2 << " = " << symmetryComposed << endl;
         testAssert(symBoardCombManual.isEqualForTesting(symBoardComb));
         testAssert(symLocComb == symLocCombManual);
+      }
+    }
+  }
+}
+
+//KataGame fork (abscls-pjbj): apart from runBasicSymmetryTests, as they need no stones: the symmetries' numbers, and
+//the points of a rectangle.
+void Tests::runSymmetryIndexTests() {
+  cout << "Running symmetry index tests" << endl;
+  ostringstream out;
+
+  {
+    const char* name = "Symmetry composition table";
+    const int xSize = 9, ySize = 7;
+    for(int symmetry1 = 0; symmetry1 < SymmetryHelpers::NUM_SYMMETRIES; symmetry1++) {
+      for(int symmetry2 = 0; symmetry2 < SymmetryHelpers::NUM_SYMMETRIES; symmetry2++) {
+        int symmetryComposed = SymmetryHelpers::compose(symmetry1,symmetry2);
+        out << "Symmetry " << symmetry1 << " + " << symmetry2 << " = " << symmetryComposed << endl;
+        const bool transposed = SymmetryHelpers::isTranspose(symmetry1);
+        for(int y = 0; y < ySize; y++) {
+          for(int x = 0; x < xSize; x++) {
+            Loc once = SymmetryHelpers::getSymLoc(x,y,xSize,ySize,symmetry1);
+            Loc twice = SymmetryHelpers::getSymLoc(
+              once, transposed ? ySize : xSize, transposed ? xSize : ySize, symmetry2);
+            testAssert(twice == SymmetryHelpers::getSymLoc(x,y,xSize,ySize,symmetryComposed));
+          }
+        }
       }
     }
 
@@ -563,6 +589,11 @@ Symmetry 7 : 7 inverses true
 )%%";
     expect(name,out,expected);
   }
+
+}
+
+void Tests::runSymmetryMoveTests() {
+  ostringstream out;
 
   {
     const char* name = "Symmetry and move commute";

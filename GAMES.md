@@ -1155,6 +1155,20 @@ GameRules, GameEncoding or GameBot, or list a file of the game's own in game/<ga
 
 **The rules part compiles alone.** A program that includes `game/chosenrules.h` builds and runs in a copy of the game
 layer without `gameencoding.h`, `features.h` and `chosengame.h`.
+**KataGo's own tests, `katago runtests`,** run to their end in each game's build. `command/runtests.cpp` holds them in
+two lists, by what each test needs, and not by whether it passes:
+
+- **The tests of every game** need KataGo's own code only, or positions that they reach by the game's rules: the core
+  library, a point's distance, the rules' texts, the symmetries' numbers, the end by ownership, the config parser, and
+  the fork's own (AZdb's matches, the refused searches).
+- **Go's own tests** need stones from a diagram, Go's rules, its points as moves, its records or its networks. No build
+  runs them, and the output says so. They stay compiled, so that a merge of upstream brings its new tests: put each new
+  test in the list that fits it. A test that holds for a game and fails is a fault to mend, not a test of Go's.
+
+`runoutputtests` has the same two lists. `runnnlayertests` and `runconfigtests` hold for every game. A command that has
+Go's tests only (`runsearchtests`, `runnnevalcanarytests` and the others) ends with an error that says so.
+`core/tests/test_runtests.py` of the engine repository checks all of this on any game's binary.
+
 
 **An action is its policy index.** The encoding part's check refuses a game whose `NUM_ACTIONS` is not
 `MAX_BOARD_LEN² × POLICY_CHANNELS + 1`. This is Enclosure with `POLICY_CHANNELS = NOFF - 1`:

@@ -200,6 +200,10 @@ void Tests::runNearEndByOwnershipTests() {
 
   //Checks the largest count of affected locations that is still accepted, for each kind of count.
   auto testBoard = [&](int xSize, int ySize, int nnXLen, int nnYLen, int maxAccepted) {
+    //KataGame fork (abscls-pjbj): on the boards that the build's game plays.
+    GameRules::Position start;
+    if(!GameRules::new_game(xSize,ySize,start))
+      return;
     Board board(xSize,ySize);
     for(int count = maxAccepted; count <= maxAccepted+1; count++) {
       for(int kind = 0; kind < 3; kind++) {
@@ -222,4 +226,7 @@ void Tests::runNearEndByOwnershipTests() {
   testBoard(19,19,19,19,42);
   testBoard(9,9,19,19,14);
   testBoard(13,7,19,19,15);
+  //KataGame fork: and on its standard board: the most points that are under 10% of the board plus 6.
+  const int xSize = Board::DEFAULT_X_SIZE, ySize = Board::DEFAULT_Y_SIZE;
+  testBoard(xSize,ySize,Board::MAX_LEN,Board::MAX_LEN,(xSize*ySize+59)/10);
 }

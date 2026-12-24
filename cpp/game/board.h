@@ -207,6 +207,9 @@ struct Board
   double lookaheadArea() const { return GameInterface::lookaheadArea<GameEncoding>(x_size, y_size); }
   double komiArea() const { return GameInterface::komiArea<GameEncoding>(x_size, y_size); }
 
+  //KataGame fork (abscls-pjbj): no build plays Go. What needs Go's stones (its own tests, its handicaps, its SGF
+  //records) asks this, and says so in place of failing further on.
+  static constexpr bool HAS_GO_STONES = false;
   //Go stones (none in the game): neutral answers.
   int getChainSize(Loc loc) const;
   int getNumLiberties(Loc loc) const;

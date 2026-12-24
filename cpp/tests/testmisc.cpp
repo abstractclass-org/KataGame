@@ -154,7 +154,10 @@ void Tests::runLoadModelTests() {
     testAssert(Global::isPrefix(FileUtils::weaklyCanonical(modelDir), FileUtils::weaklyCanonical(modelsDir)));
   }
   cout << "testloadmodel okay" << endl;
+}
 
+//KataGame fork (abscls-pjbj): apart from runLoadModelTests, as it reads a network of Go's.
+void Tests::runModelDeclarationTests() {
   //A real v17 model file whose header slots after metaEncoderVersion are patched to 1 parse as
   //declaring preferPassAliveUnderSuicideRules and preferExcludeTerritoryAdjacentToAtari - the engine
   //side of the model-declaration handshake that lets the corresponding auto modes turn on. The same

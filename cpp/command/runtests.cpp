@@ -25,8 +25,25 @@
 
 using namespace std;
 
+//KataGame fork (abscls-pjbj): KataGo's tests in two lists, by what each one needs. A test that needs KataGo's own code
+//only, or a position that it reaches by the game's own rules, holds for every game's build, and runs. A test that needs
+//Go's position (stones set from a diagram, Go's rules, its points as moves, its records or its networks) is Go's own.
+//Go's lists stay here, compiled, so that a merge of upstream brings its new tests: put each in the list that fits it.
+//A test that holds for a game and fails is a fault to mend, never a reason to call the test Go's.
+static bool runsGoTests(const string& command) {
+  if(!Board::HAS_GO_STONES)
+    cout << command << ": Go's own tests are left out (this build plays " << GameRules::NAME << ")" << endl;
+  return Board::HAS_GO_STONES;
+}
+//A command whose tests are all Go's own ends with an error: it checked nothing.
+static bool refusesGoTests(const vector<string>& args) {
+  if(!Board::HAS_GO_STONES)
+    cerr << args[0] << " has Go's own tests only, and this build plays " << GameRules::NAME << ": nothing was run"
+         << endl;
+  return !Board::HAS_GO_STONES;
+}
+
 int MainCmds::runtests(const vector<string>& args) {
-  (void)args;
   testAssert(sizeof(size_t) == 8);
   Board::initHash();
   ScoreValue::initTables();
@@ -38,31 +55,37 @@ int MainCmds::runtests(const vector<string>& args) {
   ComputeElos::runTests();
   Base64::runTests();
   ThreadTest::runTests();
-  //KataGame fork (abscls-hqyw.17): AZdb's match of a game by its start, and the rows that train. They read no board,
-  //so they run before the Go board's tests, which a game's build does not pass (Go's locations).
+  //KataGame fork (abscls-hqyw.17): AZdb's match of a game by its start, and the rows that train.
   Tests::runAZdbMatchTests();
-  //The same for the refusals of a search (abscls-amik): random games of the build's own rules.
+  //The refusals of a search (abscls-amik): random games of the build's own rules.
   Tests::runTurnRefusalTests();
 
-  Tests::runBoardIOTests();
-  Tests::runBoardBasicTests();
-
-  Tests::runBoardAreaTests();
-
-  Tests::runRulesTests();
-  Tests::runPassAliveSuicideModeTests();
-  Tests::runExcludeTerritoryAtariModeTests();
-
-  Tests::runBoardUndoTest();
-  Tests::runBoardHandicapTest();
-  Tests::runBoardStressTest();
-
-  Tests::runSgfTests();
+  Tests::runPointDistanceTests();
+  Tests::runRulesTextTests();
   Tests::runNearEndByOwnershipTests();
-  Tests::runBasicSymmetryTests();
-  Tests::runBoardSymmetryTests();
-  Tests::runSymmetryDifferenceTests();
-  Tests::runBoardReplayTest();
+  Tests::runSymmetryIndexTests();
+
+  if(runsGoTests(args[0])) {
+    Tests::runBoardIOTests();
+    Tests::runBoardBasicTests();
+
+    Tests::runBoardAreaTests();
+
+    Tests::runRulesTests();
+    Tests::runPassAliveSuicideModeTests();
+    Tests::runExcludeTerritoryAtariModeTests();
+
+    Tests::runBoardUndoTest();
+    Tests::runBoardHandicapTest();
+    Tests::runBoardStressTest();
+
+    Tests::runSgfTests();
+    Tests::runBasicSymmetryTests();
+    Tests::runSymmetryMoveTests();
+    Tests::runBoardSymmetryTests();
+    Tests::runSymmetryDifferenceTests();
+    Tests::runBoardReplayTest();
+  }
 
   ScoreValue::freeTables();
 
@@ -80,24 +103,30 @@ int MainCmds::runtests(const vector<string>& args) {
 }
 
 int MainCmds::runoutputtests(const vector<string>& args) {
-  (void)args;
   Board::initHash();
   ScoreValue::initTables();
 
-  Tests::runNNInputsV3V4Tests();
-  Tests::runExcludeTerritoryAtariNNInputsTests();
-  Tests::runNNLessSearchTests();
-  Tests::runTrainingWriteTests();
-  Tests::runPassAliveSuicideGameTests();
-  Tests::runStartPosRulesTests();
-  Tests::runTimeControlsTests();
-  Tests::runScoreTests();
+  const bool goTests = runsGoTests(args[0]);
+  if(goTests) {
+    Tests::runNNInputsV3V4Tests();
+    Tests::runExcludeTerritoryAtariNNInputsTests();
+    Tests::runNNLessSearchTests();
+    Tests::runTrainingWriteTests();
+    Tests::runPassAliveSuicideGameTests();
+    Tests::runStartPosRulesTests();
+    Tests::runTimeControlsTests();
+    Tests::runScoreTests();
+  }
   Tests::runNNSymmetryTests();
-  Tests::runSgfFileTests();
+  if(goTests)
+    Tests::runSgfFileTests();
   Tests::runCollectFilesTests();
   Tests::runLoadModelTests();
-  Tests::runTaskParsingTests();
-  Tests::runBookTests();
+  if(goTests) {
+    Tests::runModelDeclarationTests();
+    Tests::runTaskParsingTests();
+    Tests::runBookTests();
+  }
 
   ScoreValue::freeTables();
 
@@ -105,6 +134,7 @@ int MainCmds::runoutputtests(const vector<string>& args) {
 }
 
 int MainCmds::runsearchtests(const vector<string>& args) {
+  if(refusesGoTests(args)) return 1;
   Board::initHash();
   ScoreValue::initTables();
 
@@ -126,6 +156,7 @@ int MainCmds::runsearchtests(const vector<string>& args) {
 }
 
 int MainCmds::runsearchtestsv3(const vector<string>& args) {
+  if(refusesGoTests(args)) return 1;
   Board::initHash();
   ScoreValue::initTables();
 
@@ -147,6 +178,7 @@ int MainCmds::runsearchtestsv3(const vector<string>& args) {
 }
 
 int MainCmds::runsearchtestsv8(const vector<string>& args) {
+  if(refusesGoTests(args)) return 1;
   Board::initHash();
   ScoreValue::initTables();
 
@@ -167,6 +199,7 @@ int MainCmds::runsearchtestsv8(const vector<string>& args) {
 }
 
 int MainCmds::runsearchtestsv9(const vector<string>& args) {
+  if(refusesGoTests(args)) return 1;
   Board::initHash();
   ScoreValue::initTables();
 
@@ -187,6 +220,7 @@ int MainCmds::runsearchtestsv9(const vector<string>& args) {
 }
 
 int MainCmds::runselfplayinittests(const vector<string>& args) {
+  if(refusesGoTests(args)) return 1;
   if(args.size() != 2) {
     cerr << "Must supply exactly one argument: MODEL_FILE" << endl;
     return 1;
@@ -208,6 +242,7 @@ int MainCmds::runselfplayinittests(const vector<string>& args) {
 }
 
 int MainCmds::runselfplayinitstattests(const vector<string>& args) {
+  if(refusesGoTests(args)) return 1;
   if(args.size() != 2) {
     cerr << "Must supply exactly one argument: MODEL_FILE" << endl;
     return 1;
@@ -226,6 +261,7 @@ int MainCmds::runselfplayinitstattests(const vector<string>& args) {
 }
 
 int MainCmds::runsekitrainwritetests(const vector<string>& args) {
+  if(refusesGoTests(args)) return 1;
   if(args.size() != 2) {
     cerr << "Must supply exactly one argument: MODEL_FILE" << endl;
     return 1;
@@ -250,6 +286,7 @@ int MainCmds::runnnlayertests(const vector<string>& args) {
 }
 
 int MainCmds::runnnontinyboardtest(const vector<string>& args) {
+  if(refusesGoTests(args)) return 1;
   if(args.size() != 6) {
     cerr << "Must supply exactly five arguments: MODEL_FILE INPUTSNHWC CUDANHWC SYMMETRY FP16" << endl;
     return 1;
@@ -280,6 +317,7 @@ int MainCmds::runonnxmodelfiletests(const vector<string>& args) {
 }
 
 int MainCmds::runnnsymmetriestest(const vector<string>& args) {
+  if(refusesGoTests(args)) return 1;
   if(args.size() != 5) {
     cerr << "Must supply exactly four arguments: MODEL_FILE INPUTSNHWC CUDANHWC FP16" << endl;
     return 1;
@@ -300,6 +338,7 @@ int MainCmds::runnnsymmetriestest(const vector<string>& args) {
 }
 
 int MainCmds::runnnonmanyposestest(const vector<string>& args) {
+  if(refusesGoTests(args)) return 1;
   if(args.size() != 6 && args.size() != 7) {
     cerr << "Must supply five or six arguments: MODEL_FILE INPUTSNHWC CUDANHWC SYMMETRY FP16 [COMPARISONFILE]" << endl;
     return 1;
@@ -334,6 +373,7 @@ int MainCmds::runnnonmanyposestest(const vector<string>& args) {
 }
 
 int MainCmds::runnnbatchingtest(const vector<string>& args) {
+  if(refusesGoTests(args)) return 1;
   if(args.size() != 5) {
     cerr << "Must supply exactly four arguments: MODEL_FILE INPUTSNHWC CUDANHWC FP16" << endl;
     return 1;
@@ -355,6 +395,7 @@ int MainCmds::runnnbatchingtest(const vector<string>& args) {
 
 
 int MainCmds::runownershiptests(const vector<string>& args) {
+  if(refusesGoTests(args)) return 1;
   if(args.size() != 3) {
     cerr << "Must supply exactly two arguments: GTP_CONFIG MODEL_FILE" << endl;
     return 1;
@@ -373,6 +414,7 @@ int MainCmds::runownershiptests(const vector<string>& args) {
 
 
 int MainCmds::runtinynntests(const vector<string>& args) {
+  if(refusesGoTests(args)) return 1;
   if(args.size() != 3) {
     cerr << "Must supply exactly two arguments: TMPDIR ERRORTOLFACTOR" << endl;
     return 1;
@@ -429,6 +471,7 @@ int MainCmds::runtinynntests(const vector<string>& args) {
 }
 
 int MainCmds::runnnevalcanarytests(const vector<string>& args) {
+  if(refusesGoTests(args)) return 1;
   Board::initHash();
   ScoreValue::initTables();
 
@@ -496,6 +539,7 @@ int MainCmds::runnnevalcanarytests(const vector<string>& args) {
 }
 
 int MainCmds::runbeginsearchspeedtest(const vector<string>& args) {
+  if(refusesGoTests(args)) return 1;
   Board::initHash();
   ScoreValue::initTables();
 
@@ -619,6 +663,7 @@ int MainCmds::runbeginsearchspeedtest(const vector<string>& args) {
 }
 
 int MainCmds::runownershipspeedtest(const vector<string>& args) {
+  if(refusesGoTests(args)) return 1;
   Board::initHash();
   ScoreValue::initTables();
 

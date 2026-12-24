@@ -17,6 +17,7 @@ namespace Tests {
   //testboardbasic.cpp
   void runBoardIOTests();
   void runBoardBasicTests();
+  void runPointDistanceTests();
   void runBoardUndoTest();
   void runBoardHandicapTest();
   void runBoardStressTest();
@@ -28,6 +29,7 @@ namespace Tests {
 
   //testrules.cpp
   void runRulesTests();
+  void runRulesTextTests();
 
   //testpassalivesuicide.cpp
   void runPassAliveSuicideModeTests();
@@ -46,6 +48,8 @@ namespace Tests {
 
   //testsymmetries.cpp
   void runBasicSymmetryTests();
+  void runSymmetryIndexTests();
+  void runSymmetryMoveTests();
   void runBoardSymmetryTests();
   void runSymmetryDifferenceTests();
 
@@ -144,6 +148,7 @@ namespace Tests {
   //testmisc.cpp
   void runCollectFilesTests();
   void runLoadModelTests();
+  void runModelDeclarationTests();
 
   //testbook.cpp
   void runBookTests();
