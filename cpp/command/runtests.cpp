@@ -41,6 +41,8 @@ int MainCmds::runtests(const vector<string>& args) {
   //KataGame fork (abscls-hqyw.17): AZdb's match of a game by its start, and the rows that train. They read no board,
   //so they run before the Go board's tests, which a game's build does not pass (Go's locations).
   Tests::runAZdbMatchTests();
+  //The same for the refusals of a search (abscls-amik): random games of the build's own rules.
+  Tests::runTurnRefusalTests();
 
   Tests::runBoardIOTests();
   Tests::runBoardBasicTests();

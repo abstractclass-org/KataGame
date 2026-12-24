@@ -372,6 +372,20 @@ int MainCmds::analysis(const vector<string>& args) {
     if(logErrorsAndWarnings)
       logger.write("Error: " + ret.dump());
   };
+  //KataGame fork (abscls-amik, abscls-9uyl0): an error in place of one turn's analysis. It names the turn, as the
+  //query's other turns get theirs.
+  auto reportErrorForTurn = [&pushToWrite,&logger,&logErrorsAndWarnings](
+    const AnalyzeRequest* request, const string& field, const string& s
+  ) {
+    json ret;
+    ret["id"] = request->id;
+    ret["turnNumber"] = request->turnNumber;
+    ret["field"] = field;
+    ret["error"] = "Turn " + Global::intToString(request->turnNumber) + ": " + s;
+    pushToWrite(new string(ret.dump()));
+    if(logErrorsAndWarnings)
+      logger.write("Error: " + ret.dump());
+  };
   auto reportWarningForId = [&pushToWrite,&logger,&logErrorsAndWarnings](const string& id, const string& field, const string& s) {
     json ret;
     ret["id"] = id;
@@ -423,7 +437,7 @@ int MainCmds::analysis(const vector<string>& args) {
 
   auto analysisLoop = [
     &logger,&toAnalyzeQueue,&reportAnalysis,&reportNoAnalysis,&logSearchInfo,&logSearchTreeOptions,&nnEval,&openRequestsMutex,&openRequests,
-    &rootViewSettings,&preventEncore,&pushToWrite,&reportErrorForId
+    &rootViewSettings,&preventEncore,&pushToWrite,&reportErrorForId,&reportErrorForTurn
   ](AsyncBot* bot, int threadIdx) {
     while(true) {
       std::pair<std::pair<int64_t,int64_t>,AnalyzeRequest*> analysisItem;
@@ -436,6 +450,10 @@ int MainCmds::analysis(const vector<string>& args) {
       if(!request->status.compare_exchange_strong(expected, AnalyzeRequest::STATUS_POPPED, std::memory_order_acq_rel)) {
         testAssert(expected == AnalyzeRequest::STATUS_TERMINATED);
       }
+      //KataGame fork (abscls-amik, abscls-9uyl0): no search of a finished game, nor for the player who is not to move.
+      //Only the query's initialPlayer gives such a player, as each move is its player's.
+      else if(const string why = request->hist.turnError(request->board,request->nextPla); !why.empty())
+        reportErrorForTurn(request, request->hist.isGameFinished ? "analyzeTurns" : "initialPlayer", why);
       //Else, the request is live and we marked it as popped
       else {
         bot->setPosition(request->nextPla,request->board,request->hist);

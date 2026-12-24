@@ -2,6 +2,8 @@
 
 In addition to a basic set of [GTP commands](https://www.lysator.liu.se/~gunnar/gtp/), KataGo supports a few additional commands:
 
+KataGame fork: in Go, either colour may search or evaluate at any time. In a game of this fork the position gives the player to move, and a finished game has no move. So a command that searches or evaluates (`genmove`, `kata-search`, `kata-analyze`, `kata-raw-nn` and their variants) gives an error there, before any other output: `? it is b's turn` or `? the game is over`.
+
    * `rectangular_boardsize X Y`
       * Sets the board size to a potentially non-square size, width `X` and height `Y`. Some of KataGo's older nets were not trained with non-square sizes, but often seem to generalize to them pretty well. More recent nets are trained on a very low frequency of non-square sizes.
       * KataGo will *also* accept the same two arguments X Y for the standard GTP `boardsize` command to set a rectangular size, in addition to the normal single-argument usage of `boardsize` to set a square size.
@@ -193,7 +195,7 @@ In addition to a basic set of [GTP commands](https://www.lysator.liu.se/~gunnar/
 
   * `kata-raw-nn [COLOR] SYMMETRY [OPTIMISM]`
      * `SYMMETRY` should be an integer from 0-7 or "all".
-     * `COLOR` is optional and should be `b`/`black` or `w`/`white`. If specified, it must come before `SYMMETRY`, and the raw evaluation is performed as if it were that player's turn to move (similar to how `genmove COLOR` specifies the player). If omitted, the current player to move is used.
+     * `COLOR` is optional and should be `b`/`black` or `w`/`white`. If specified, it must come before `SYMMETRY`, and the raw evaluation is performed as if it were that player's turn to move (similar to how `genmove COLOR` specifies the player). If omitted, the current player to move is used. KataGame fork: another player than the one to move is refused.
      * `OPTIMISM` is optional and, if specified, must come after `SYMMETRY`. It is a value from 0 to 1 that overrides the policy optimism used for the evaluation. If omitted, the configured `rootPolicyOptimism` is used.
      * Reports the result of a raw neural net evaluation from KataGo, or multiple raw evaluations in the case of "all".
      * Output format is of the form `symmetry <integer 0-7> <key> <value(s)> <key> <value(s)> ...`, possibly with additional whitespace or newlines between any tokens. In the case of "all", multiple such outputs of this form are concatenated together.

@@ -262,10 +262,20 @@ Only the places that derive the next player from the last mover had to change. A
   playout doubling advantage each name a player, not the next mover.
 
 The self-play game loop (`program/play.cpp`, `playutils.cpp`) and the analysis engine (`command/analysis.cpp`) take the
-next player in the same way. GTP checks a move's player against the position (`turnError`). The training rows need no
-change. KataGo's opponent-policy target is the policy of the next move, whoever plays it. Value targets use the row's
-player to move. [Enclosure's search tests](ENCLOSURE.md#turn-order-in-the-search-step-3) check this.
+next player in the same way. The training rows need no change. KataGo's opponent-policy target is the policy of the
+next move, whoever plays it. Value targets use the row's player to move.
+[Enclosure's search tests](ENCLOSURE.md#turn-order-in-the-search-step-3) check this.
 
+- **A search needs a move:** Go always has a legal pass, and either colour may search at any time. In these games a
+  finished game has no move, and the position gives the player to move. `BoardHistory::turnError` gives the reason ("the
+  game is over", "it is b's turn"), and `requireTurn` throws it (`TurnRefused`). Every search
+  (`Search::setPlayerToSearch`, `Search::beginSearch`) and every evaluation (`NNEvaluator::evaluate`) starts with
+  `requireTurn`, so a new command needs no guard of its own to keep the engine alive:
+  - GTP answers a `TurnRefused` as an error. The commands that print their header first, and those of the browser
+    modules, ask `turnError` before the search. The modules have no WebAssembly exceptions, so a throw ends a module.
+  - The analysis engine asks it before each turn's search.
+  - A ponder does not start.
+  - A tool (`match`, `evalsgf` and the others) ends with the reason.
 - **The graph search:** `Board::simpleRepetitionBoundGt` returns true, not Go's safe false. Neither game's positions
   recur, so the position's hash alone identifies a node. Transposed turns (A then B, B then A) share that node. With
   false, the moves would go into every graph hash. A game whose positions can recur needs KataGo's repetition handling
@@ -1522,7 +1532,7 @@ definition reads the member.
 | `command/enclosureprotocol.cpp`, `.h` | Enclosure's engine protocol (design 04): `notation::move_name`, `parse_move`, `position_string` and `parse_position`, `position_check::check`, the `enclosed_area` polygons (the describe action), `snap(scores)` (the outcome), `board.pos.legal_actions` and `terminal`, `enclosure::SIZE` (the board's and the network's size) | Done: `action_text`, `parse_action`, `position_text`, `parse_position`, `legal_actions`, `terminal`, `play`, `next_player`, `turn_moves_left`, `moves_played`, `score`, `x_size`, `MAX_BOARD_LEN`. Enclosure's own parts stay: the history planes' edges, the describe action (edges, nodes, regions), the cut edge, the outcome's text and the position check. |
 | `command/enclosureengine.cpp` | The command `enclosure-engine`, `configs/analysis_enclosure.cfg` | Names (see "Names that stay") |
 | `command/gtp.cpp` | `setEnclosureStart(enclosure::Position)`, `board.setPosition` | Done: `setStart(GameRules::Position)`, a start that `parse_position` reads |
-| `command/gtp.cpp` | `board.pos.terminal`, `enclosureTurnError` (the player to move comes from the position) | Done: `terminal` (`Board::isGameOver`), `next_player`, in `turnError` |
+| `command/gtp.cpp` | `board.pos.terminal`, `enclosureTurnError` (the player to move comes from the position) | Done: `terminal` (`Board::isGameOver`), `next_player`, in `BoardHistory::turnError` |
 | `command/gtp.cpp` | `Board::GAME_LENGTH_AREA` (resignation), `NNPos::SCORE_SCALE` (the resignation bounds) | Done: `GAME_LENGTH` (through `Board`), `SCORE_SCALE` (through `NNPos`, abscls-mkd.4) |
 | `command/gtpsession.h` | `setStart(enclosure::Position)` | Done: `GameRules::Position` |
 | `search/timecontrols.cpp` | `GAME_LENGTH_AREA`, `board.pos.move_count`, `board.pos.moves_left == 2` | Done: `GAME_LENGTH`, `moves_played`, `turn_moves_left(p) > 1` |

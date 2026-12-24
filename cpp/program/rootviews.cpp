@@ -173,6 +173,7 @@ RootViews::Searches::Searches(
 )
   : rootBoard_(rootBoard), rootHist_(rootHist), rootPla_(rootPla), views_(views), settings_(settings), report_(report)
 {
+  rootHist.requireTurn(rootBoard,rootPla);  //as each search of a root (Search::beginSearch), before its views are read
   //Every search reports its values from one side: the report's perspective as the root has it. A check's root has
   //another player to move.
   report_.perspective =

@@ -205,8 +205,7 @@ void AsyncBot::genMoveAsync(Player movePla, int searchId, const TimeControls& tc
   if(isKilled)
     return;
 
-  if(movePla != search->rootPla)
-    search->setPlayerAndClearHistory(movePla);
+  search->setPlayerToSearch(movePla);
 
   queuedSearchId = searchId;
   queuedOnMove = onMove;
@@ -258,10 +257,9 @@ void AsyncBot::ponder(double sf) {
     return;
   if(isKilled)
     return;
-  //Enclosure fork (2026-10-11): no ponder on a finished game. A finished Enclosure game has no legal action (Go's
-  //still has a pass), so a search there fails the evaluator's legalCount assert, and the process exits. GTP starts a
-  //ponder after every move, a game's last edge too.
-  if(search->getRootHist().isGameFinished)
+  //Enclosure fork (2026-10-11): no ponder on a finished game: GTP starts a ponder after every move, a game's last edge
+  //too. A ponder answers nobody, so it does not start where the other searches are refused (setPlayerToSearch).
+  if(!search->getRootHist().turnError(search->getRootBoard(),search->getRootPla()).empty())
     return;
 
   queuedSearchId = 0;
@@ -291,8 +289,7 @@ void AsyncBot::analyzeAsync(
   if(isKilled)
     return;
 
-  if(movePla != search->rootPla)
-    search->setPlayerAndClearHistory(movePla);
+  search->setPlayerToSearch(movePla);
 
   queuedSearchId = 0;
   queuedOnMove = nullptr;
@@ -339,8 +336,7 @@ void AsyncBot::genMoveAsyncAnalyze(
   if(isKilled)
     return;
 
-  if(movePla != search->rootPla)
-    search->setPlayerAndClearHistory(movePla);
+  search->setPlayerToSearch(movePla);
 
   queuedSearchId = searchId;
   queuedOnMove = onMove;

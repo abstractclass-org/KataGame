@@ -179,6 +179,20 @@ bool BoardHistory::isLegal(const Board& board, Loc moveLoc, Player movePla) cons
   return board.isLegal(moveLoc, movePla, rules.multiStoneSuicideLegal);
 }
 
+string BoardHistory::turnError(const Board& board, Player pla) const {
+  if(isGameFinished || board.isGameOver())
+    return "the game is over";
+  if(pla != presumedNextMovePla)
+    return string("it is ") + (presumedNextMovePla == P_BLACK ? "b" : "w") + "'s turn";
+  return "";
+}
+
+void BoardHistory::requireTurn(const Board& board, Player pla) const {
+  const string why = turnError(board,pla);
+  if(!why.empty())
+    throw TurnRefused(why);
+}
+
 bool BoardHistory::isLegalTolerant(const Board& board, Loc moveLoc, Player movePla) const {
   //KataGame fork: a replayed game (analysis queries, GTP, SGF and start positions) also plays what a site
   //plays beside the legal moves (GameInterface::replayTolerates: Enclosure's pass at any time, on a clock's timeout,

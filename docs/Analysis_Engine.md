@@ -75,6 +75,7 @@ Explanation of fields (including some optional fields not present in the above q
    * `initialStones (list of [player string, location string] tuples)`: Optional. Specifies stones already on the board at the start of the game. For example, these could be handicap stones. Or, you could use this to specify a midgame position or whole-board tsumego that does not have a move history.
      * If you know the real game moves that reached a position, using `moves` is usually preferable to specifying all the stones here while leaving `moves` as an empty array, since using `moves` ensures correct ko/superko handling, and the neural net may also take into account the move history in its future predictions.
    * `initialPlayer (player string)`: Optional. Specifies the player to use for analyzing the first turn (turn 0) of the game, which can be useful if `moves` is an empty list.
+     * KataGame fork: the position gives the player to move, so another player here gives an error for turn 0.
    * `rules (string or JSON)`: Required. Specify the rules for the game using either a shorthand string or a full JSON object.
      * See the documentation of `kata-get-rules` and `kata-set-rules` in [GTP Extensions](./GTP_Extensions.md) for a description of supported rules.
      * Some older neural net versions of KataGo do not support some rules options. If this is the case, then a warning will be issued and the rules will
@@ -140,6 +141,11 @@ Upon an error or a warning, responses will have one of the following formats:
 {"warning":"WARNING_MESSAGE","field":"name of the query field","id":"The id string for the query with the error"}
 ```
 In the case of a warning, the query will still proceed to generate analysis responses.
+
+KataGame fork: a turn that has no move to search gets an error in place of its response. The query's other turns get their responses. The field is `analyzeTurns` for a finished game and `initialPlayer` for a player who is not to move:
+```json
+{"error":"Turn 12: the game is over","field":"analyzeTurns","id":"foo","turnNumber":12}
+```
 
 An example successful analysis response might be:
 ```json

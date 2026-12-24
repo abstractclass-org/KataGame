@@ -1172,6 +1172,7 @@ add_executable(katago
   tests/testsearchmisc.cpp
   tests/testtime.cpp
   tests/testtrainingwrite.cpp
+  tests/testturnrefusal.cpp
   tests/testnn.cpp
   tests/testonnxmodelfile.cpp
   tests/tinymodel.cpp

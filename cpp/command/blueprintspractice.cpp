@@ -252,7 +252,7 @@ int seatOf(const string& color) {
   return pla == P_BLACK ? 0 : 1;
 }
 
-// GTP's refusal of a move by COLOR (command/gtp.cpp, turnError), or "".
+// GTP's refusal of a move by COLOR (BoardHistory::turnError), or "".
 string turnError(const string& color) {
   const int seat = seatOf(color);
   if(seat < 0)

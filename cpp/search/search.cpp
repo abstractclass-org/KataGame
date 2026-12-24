@@ -264,6 +264,11 @@ void Search::setPlayerIfNew(Player pla) {
     setPlayerAndClearHistory(pla);
 }
 
+void Search::setPlayerToSearch(Player movePla) {
+  rootHistory.requireTurn(rootBoard,movePla);
+  setPlayerIfNew(movePla);
+}
+
 void Search::setKomiIfNew(float newKomi) {
   if(rootHistory.rules.komi != newKomi) {
     clearSearch();
@@ -538,16 +543,14 @@ void Search::runWholeSearch(Player movePla, std::function<bool()>* shouldStopEar
 }
 
 void Search::runWholeSearch(Player movePla, bool pondering) {
-  if(movePla != rootPla)
-    setPlayerAndClearHistory(movePla);
+  setPlayerToSearch(movePla);
   std::function<void()>* searchBegun = NULL;
   std::function<bool()>* shouldStopEarly = NULL;
   runWholeSearch(searchBegun,shouldStopEarly,pondering,TimeControls(),1.0);
 }
 
 void Search::runWholeSearch(Player movePla, bool pondering, std::function<bool()>* shouldStopEarly) {
-  if(movePla != rootPla)
-    setPlayerAndClearHistory(movePla);
+  setPlayerToSearch(movePla);
   std::function<void()>* searchBegun = NULL;
   runWholeSearch(searchBegun,shouldStopEarly,pondering,TimeControls(),1.0);
 }
@@ -734,16 +737,17 @@ void Search::runWholeSearch(
   effectiveSearchTimeCarriedOver += timer.getSeconds() - actualSearchStartTime;
 }
 
-//If we're being asked to search from a position where the game is over, this is fine. Just keep going, the boardhistory
-//should reasonably tolerate just continuing. We do NOT want to clear history because we could inadvertently make a move
-//that an external ruleset COULD think violated superko.
 //Enclosure fork: what runWholeSearch does after its playouts, for a search run by beginSearch and runSinglePlayout.
 void Search::endManualSearch(SearchThread& thread) {
   transferOldNNOutputs(thread);
   cleanUpOldRootFocus();
 }
 
+//KataGo searches a position where the game is over, as Go still has a pass there. KataGame fork (abscls-amik,
+//abscls-9uyl0): these games have no move there, nor for the player who is not to move. Every search begins here, so
+//it is refused here, before anything changes, and no evaluation meets such a root.
 void Search::beginSearch(bool pondering) {
+  rootHistory.requireTurn(rootBoard,rootPla);
   if(rootBoard.x_size > nnXLen || rootBoard.y_size > nnYLen)
     throw StringError("Search got from NNEval nnXLen = " + Global::intToString(nnXLen) +
                       " nnYLen = " + Global::intToString(nnYLen) + " but was asked to search board with larger x or y size");
@@ -1520,7 +1524,10 @@ bool Search::playoutDescend(
 
       //If conservative pass, passing from the root is always non-terminal
       //If friendly passing rules, we might also be non-terminal
-      const bool forceNonTerminal = bestChildMoveLoc == Board::PASS_LOC && thread.history.isGameFinished && (
+      //KataGame fork (abscls-amik): a pass that ends one of these games ends it for good (Enclosure's last action, with
+      //no legal edge): no move is left below it to search.
+      const bool forceNonTerminal = bestChildMoveLoc == Board::PASS_LOC && thread.history.isGameFinished &&
+        thread.history.turnError(thread.board,thread.pla).empty() && (
         (searchParams.conservativePass && (&node == rootNode)) ||
         canForceNonTerminalDueToFriendlyPass
       );

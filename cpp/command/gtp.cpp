@@ -297,18 +297,6 @@ static void updateDynamicPDAHelper(
   }
 }
 
-//Enclosure fork (games/enclosure/docs/design/18-play-through-gtp.md): a move for a player who is not to move, or after the game's
-//end, is refused. Go lets either colour play at any time; here the position gives the player to move (Enclosure's
-//turn order is fixed: Blue's first turn of one edge, then turns of two), and the game ends where its rules end it.
-//Empty when the move may be played.
-static string turnError(const Board& board, const BoardHistory& hist, Player pla) {
-  if(hist.isGameFinished || board.isGameOver())
-    return "the game is over";
-  if(pla != hist.presumedNextMovePla)
-    return string("it is ") + (hist.presumedNextMovePla == P_BLACK ? "b" : "w") + "'s turn";
-  return "";
-}
-
 //KataGame fork (abscls-il4e.4): movesPlayed is the game's moves, in place of hist's: a move in another view starts the
 //bot's history again (GTPEngine::playInView).
 static bool shouldResign(
@@ -1792,11 +1780,8 @@ struct GTPEngine {
     int64_t numVisits = std::max(100, genmoveParams.numThreads * 20);
     vector<bool> isAlive;
     //Tromp-taylorish statuses, or finished territory game statuses (including noresult)
-    if(hist.isGameFinished && (
-         (hist.rules.scoringRule == Rules::SCORING_AREA && !hist.rules.friendlyPassOk) ||
-         (hist.rules.scoringRule == Rules::SCORING_TERRITORY)
-       )
-    )
+    //KataGame fork (abscls-amik): a finished game's under any rules, as in computeAnticipatedWinnerAndScore
+    if(hist.isGameFinished)
       isAlive = PlayUtils::computeAnticipatedStatusesSimple(board,hist);
     //Human-friendly statuses or incomplete game status estimation
     else {
@@ -1834,8 +1819,12 @@ struct GTPEngine {
       bool suc = hist.makeBoardMoveTolerant(board, loc, pla, false);
       if(!suc)
         return "illegal move sequence";
-      pla = getOpp(pla);
+      pla = hist.presumedNextMovePla;  //Enclosure fork: two-edge turns
     }
+    //KataGame fork (abscls-amik): no evaluation of a finished game
+    const string why = hist.turnError(board,pla);
+    if(!why.empty())
+      return why;
 
     string policyStr = "Policy: ";
     string wlStr = "White winloss: ";
@@ -2327,7 +2316,10 @@ class GTPSession {
     ConfigParser& cfg, const string& nnModelFile, const string& humanModelFile, const string& overrideVersion,
     const KataGoCommandLine* cmd
   );
+  //KataGame fork (abscls-amik, abscls-9uyl0): handleCommand, with an error answer to a TurnRefused that a command let
+  //through: a search or an evaluation of a finished game, or for the player who is not to move, never ends the engine.
   bool handle(string line);
+  bool handleCommand(string line);
   void finish();
 
   ConfigParser& cfg;
@@ -2365,6 +2357,7 @@ class GTPSession {
   std::function<void(bool)> maybeSaveAvoidPatterns;
   bool currentlyGenmoving = false;
   bool currentlyAnalyzing = false;
+  string idText;  //the GTP id of the command in hand, "" for none
 
   //KataGame fork (abscls-il4e.4): the setting rootViews (the config and kata-set-param) and the root views' settings.
   bool rootViews = false;
@@ -2636,6 +2629,19 @@ GTPSession::GTPSession(
 }
 
 bool GTPSession::handle(string line) {
+  try {
+    return handleCommand(line);
+  }
+  catch(const TurnRefused& e) {
+    const string response = "?" + idText + " " + e.what();
+    cout << response << endl << endl;
+    if(logAllGTPCommunication)
+      logger.write(response);
+    return true;
+  }
+}
+
+bool GTPSession::handleCommand(string line) {
   {
     //Parse command, extracting out the command itself, the arguments, and any GTP id number for the command.
     string command;
@@ -2665,6 +2671,7 @@ bool GTPSession::handle(string line) {
         logger.write("Controller: " + line);
 
       //Parse id number of command, if present
+      idText = "";
       size_t digitPrefixLen = 0;
       while(digitPrefixLen < line.length() && Global::isDigit(line[digitPrefixLen]))
         digitPrefixLen++;
@@ -2677,6 +2684,7 @@ bool GTPSession::handle(string line) {
           cout << "? GTP id '" << id << "' could not be parsed: " << e.what() << endl;
           return true;
         }
+        idText = Global::intToString(id);
         line = line.substr(digitPrefixLen);
       }
 
@@ -2747,6 +2755,15 @@ bool GTPSession::handle(string line) {
     bool shouldQuitAfterResponse = false;
     bool maybeStartPondering = false;
     string response;
+
+    //KataGame fork: refuses a command that plays, searches or evaluates for pla when the game is over or pla is not to
+    //move (BoardHistory::turnError). A command that prints its header first asks before it. The commands of the browser
+    //modules must ask, as a TurnRefused ends a module.
+    auto refusedTurn = [&response,&responseIsError,this](Player pla) {
+      response = engine->bot->getRootHist().turnError(engine->bot->getRootBoard(),pla);
+      responseIsError = !response.empty();
+      return responseIsError;
+    };
 
     //KataGame fork (abscls-il4e.4): the commands of one search give an error while genmove searches the root's views.
     if(rootViewsOn() && refusedWithRootViews(command)) {
@@ -3475,10 +3492,7 @@ bool GTPSession::handle(string line) {
         responseIsError = true;
         response = "Could not parse vertex: '" + pieces[1] + "'";
       }
-      else if(!turnError(engine->bot->getRootBoard(),engine->bot->getRootHist(),pla).empty()) {
-        responseIsError = true;
-        response = turnError(engine->bot->getRootBoard(),engine->bot->getRootHist(),pla);
-      }
+      else if(refusedTurn(pla)) {}
       else {
         bool suc = engine->play(loc,pla,view);
         if(!suc) {
@@ -3554,10 +3568,7 @@ bool GTPSession::handle(string line) {
         responseIsError = true;
         response = "Could not parse color: '" + pieces[0] + "'";
       }
-      else if(!turnError(engine->bot->getRootBoard(),engine->bot->getRootHist(),pla).empty()) {
-        responseIsError = true;
-        response = turnError(engine->bot->getRootBoard(),engine->bot->getRootHist(),pla);
-      }
+      else if(refusedTurn(pla)) {}
       else {
         bool debug = command == "genmove_debug" || command == "kata-search_debug";
         bool playChosenMove = command == "genmove" || command == "genmove_debug";
@@ -3620,6 +3631,7 @@ bool GTPSession::handle(string line) {
         responseIsError = true;
         response = "Could not parse genmove_analyze arguments or arguments out of range: '" + Global::concat(pieces," ") + "'";
       }
+      else if(refusedTurn(pla)) {}
       else {
         bool debug = false;
         bool playChosenMove = command == "genmove_analyze" || command == "lz-genmove_analyze" || command == "kata-genmove_analyze";
@@ -4000,6 +4012,7 @@ bool GTPSession::handle(string line) {
         responseIsError = true;
         response = "Could not parse analyze arguments or arguments out of range: '" + Global::concat(pieces," ") + "'";
       }
+      else if(refusedTurn(pla)) {}
       else {
         //Make sure the "equals" for GTP is printed out prior to the first analyze line, regardless of thread racing
         printGTPResponseHeader();
@@ -4022,6 +4035,7 @@ bool GTPSession::handle(string line) {
         responseIsError = true;
         response = error + " for kata-raw-nn (expected an optional color, a symmetry 'all' or index [0-7], and an optional optimism [0-1])";
       }
+      else if(refusedTurn(pla)) {}
       else {
         const bool useHumanModel = false;
         response = engine->rawNN(whichSymmetry, policyOptimism, useHumanModel, pla);
@@ -4047,6 +4061,7 @@ bool GTPSession::handle(string line) {
           responseIsError = true;
           response = "Cannot run kata-raw-human-nn, humanSLProfile parameter was not set";
         }
+        else if(refusedTurn(pla)) {}
         else {
           const bool useHumanModel = true;
           response = engine->rawNN(whichSymmetry, policyOptimism, useHumanModel, pla);
@@ -4091,7 +4106,7 @@ bool GTPSession::handle(string line) {
             allLegal = false;
             break;
           }
-          pla = getOpp(pla);
+          pla = hist.presumedNextMovePla;  //Enclosure fork: two-edge turns
         }
         if(allLegal) {
           Board::printBoard(sout, board, Board::NULL_LOC, &hist.moveHistory);

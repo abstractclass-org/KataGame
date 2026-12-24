@@ -313,6 +313,10 @@ struct Search {
 
   void setPlayerAndClearHistory(Player pla);
   void setPlayerIfNew(Player pla);
+  //KataGame fork (abscls-amik, abscls-9uyl0): the player of the search that starts next. Refuses a finished game and a
+  //player who is not to move (TurnRefused) before it changes anything. In Go's place, where either colour may search
+  //at any time, it is setPlayerIfNew.
+  void setPlayerToSearch(Player movePla);
   void setKomiIfNew(float newKomi); //Does not clear history, does clear search unless komi is equal.
   void setRootHintLoc(Loc hintLoc);
   void setAvoidMoveUntilByLoc(const std::vector<int>& bVec, const std::vector<int>& wVec);
@@ -394,6 +398,7 @@ struct Search {
   void maybeRecomputeRootNNOutput();
 
   //Expert manual playout-by-playout interface
+  //KataGame fork: every search begins here, and it refuses as setPlayerToSearch does.
   void beginSearch(bool pondering);
   bool runSinglePlayout(SearchThread& thread, double upperBoundVisitsLeft);
   //Enclosure fork (2026-10-09): ends a search run through the two above, as runWholeSearch ends its own (the engine

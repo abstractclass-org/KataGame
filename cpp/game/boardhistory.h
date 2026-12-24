@@ -15,6 +15,11 @@
 
 struct KoHashTable;
 
+//KataGame fork (abscls-amik, abscls-9uyl0): a search or an evaluation was asked of a position where the player has no
+//move to choose (BoardHistory::turnError gives the reason). GTP answers it as an error. The browser modules have no
+//WebAssembly exceptions, so there a throw ends the module: their commands ask turnError first.
+struct TurnRefused final : public StringError { TurnRefused(const std::string& why):StringError(why) {} };
+
 //Go modes, kept for the interface (they change nothing in Enclosure).
 struct BoardHistoryModes {
   bool alwaysComputePassAliveUnderSuicideRules;
@@ -129,6 +134,14 @@ struct BoardHistory {
 
   //Is the move legal for the player to move (who must be movePla), and the game not over?
   bool isLegal(const Board& board, Loc moveLoc, Player movePla) const;
+  //KataGame fork (abscls-amik, abscls-9uyl0): why pla has no move here, "the game is over" or "it is b's turn", or ""
+  //when pla is to move. Go always has a legal pass and lets either colour play at any time. In these games the position
+  //gives the player to move, and a finished game has no legal action, so neither a search nor the network's policy has
+  //an answer. This is the one rule for a move, a search and an evaluation.
+  std::string turnError(const Board& board, Player pla) const;
+  //Throws TurnRefused with turnError's reason. A search (Search::setPlayerToSearch, Search::beginSearch) and an
+  //evaluation (NNEvaluator::evaluate) start with it, so a new caller of theirs is safe without a check of its own.
+  void requireTurn(const Board& board, Player pla) const;
   //Passes neither end a phase nor the game in Enclosure.
   bool passWouldEndPhase(const Board& board, Player movePla) const;
   bool passWouldEndGame(const Board& board, Player movePla) const;

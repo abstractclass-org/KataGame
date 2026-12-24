@@ -150,6 +150,9 @@ namespace Tests {
 
   //testazdbmatch.cpp (KataGame fork, abscls-hqyw.17)
   void runAZdbMatchTests();
+
+  //testturnrefusal.cpp (KataGame fork, abscls-amik)
+  void runTurnRefusalTests();
 }
 
 namespace TestCommon {

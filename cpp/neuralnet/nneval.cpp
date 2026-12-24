@@ -1572,6 +1572,9 @@ void NNEvaluator::evaluate(
                         " nnYLen = " + Global::intToString(nnYLen) +
                         " and requireExactNNLen, but was asked to evaluate board with different x or y size");
   }
+  //KataGame fork (abscls-amik, abscls-9uyl0): an evaluation outside a search (kata-raw-nn) is refused as a search is.
+  //The policy's asserts below (the player to move, a legal move) stay as the last line of defence.
+  history.requireTurn(board,nextPlayer);
 
   // Avoid using policy optimism for humanSL
   MiscNNInputParams nnInputParams = nnInputParamsArg;
