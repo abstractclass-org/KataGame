@@ -236,8 +236,8 @@ KataGame fork: in Go, either colour may search or evaluate at any time. In a gam
         * `numSearchThreads (int)`. The number of CPU threads to use in parallel, see documentation for this parameter in [the example config](../cpp/configs/gtp_example.cfg).
         * `maxVisits (int), maxPlayouts (int), maxTime (float)`. Set or override one or more limits on the search, see [the example config](../cpp/configs/gtp_example.cfg). KataGo will obey the *combination* of all three.
         * `analysisIgnorePreRootHistory (boolean)`. Whether to ignore pre-root history during analysis.
-        * `genmoveAntiMirror (boolean)`. Whether to enable anti-mirror play during genmove.
-        * `antiMirror (boolean)`. Whether to enable anti-mirror play during analysis.
+        * `genmoveAntiMirror (boolean)`. Whether to enable anti-mirror play during genmove. KataGame: Go only. The build of another game has it off and refuses `true`.
+        * `antiMirror (boolean)`. Whether to enable anti-mirror play during analysis. KataGame: Go only, as `genmoveAntiMirror`.
         * `humanSLProfile (string)`. Set the human-like play that KataGo should imitate. Requires that a human SL model like `b18c384nbt-humanv0.bin.gz` is being used, typically via the command line parameter `-human-model`. Available profiles include:
            * `preaz_20k` through `preaz_9d`: Imitate human players of the given rank. (based on 2016 pre-AlphaZero opening style).
            * `rank_20k` through `rank_9d`: Imitate human players of the given rank (modern opening style).

@@ -12,7 +12,11 @@ void Search::updateMirroring() {
   mirrorAdvantage = 0.0;
   mirrorCenterSymmetryError = 1e10;
 
-  if(searchParams.antiMirror) {
+  //KataGame fork (abscls-oxihf): the code of this file takes a move for a point of Go's board. A game's move Loc is an
+  //action, so its mirror is no point and no action, and the lookup of its policy read outside the array. A pass is its
+  //own mirror, so players whose clocks ran out looked like mirroring ones. mirroringPla is set here only, and with
+  //C_EMPTY the search uses nothing else of this file.
+  if(Board::HAS_GO_STONES && searchParams.antiMirror) {
     const Board& board = rootBoard;
     const BoardHistory& hist = rootHistory;
     int mirrorCount = 0;

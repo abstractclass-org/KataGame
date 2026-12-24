@@ -2425,8 +2425,11 @@ GTPSession::GTPSession(
       config.contains("analysisWideRootNoise") ? config.getDouble("analysisWideRootNoise",0.0,5.0) : Setup::DEFAULT_ANALYSIS_WIDE_ROOT_NOISE;
     const bool analysisIgnorePreRootHistory =
       config.contains("analysisIgnorePreRootHistory") ? config.getBool("analysisIgnorePreRootHistory") : Setup::DEFAULT_ANALYSIS_IGNORE_PRE_ROOT_HISTORY;
+    //KataGame fork (abscls-oxihf): on by default in Go only.
     const bool genmoveAntiMirror =
-      config.contains("genmoveAntiMirror") ? config.getBool("genmoveAntiMirror") : config.contains("antiMirror") ? config.getBool("antiMirror") : true;
+      config.contains("genmoveAntiMirror") ? config.getBool("genmoveAntiMirror") :
+      config.contains("antiMirror") ? config.getBool("antiMirror") : Board::HAS_GO_STONES;
+    Setup::checkAntiMirror(genmoveAntiMirror);
 
     genmoveOut = params;
     analysisOut = params;

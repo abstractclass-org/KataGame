@@ -290,14 +290,17 @@ These stay declared, with neutral answers, so that their callers compile unchang
 
 - **`Board`:** `ko_loc` is `NULL_LOC`. Go's stone logic (liberties, eyes, captures, ladders) gives neutral answers.
   `Board::HAS_GO_STONES` is false in every build. What cannot work without Go's stones asks it and is refused with the
-  reason: GTP's handicap commands, `evalsgf` (the SGF reader knows Go's points and stones only) and Go's own tests
-  ("The checks").
+  reason: GTP's handicap commands, `evalsgf` (the SGF reader knows Go's points and stones only), anti-mirror play
+  (`antiMirror` and `genmoveAntiMirror`, below) and Go's own tests ("The checks").
 - **`BoardHistory`:** `encorePhase` is 0, `superKoBanned` and `koRecapBlocked` are all false, `hasButton` is false,
   and there are no handicap stones. `passWouldEndPhase` and `passWouldEndGame` are false, and
   `endGameIfAllPassAlive` does nothing. The rules' `Rules` struct is plain data (ko, scoring and tax rules, komi),
   and the games read only its komi.
-- **The search:** the pattern bonus table (`avoidRepeatedPatternUtility`, 0 by default) and anti-mirror (`antiMirror`,
-  off by default) remain optional. `getEndingWhiteScoreBonus` returns 0. This disables Go's bonus for filling neutral
+- **The search:** the pattern bonus table (`avoidRepeatedPatternUtility`, 0 by default) remains optional.
+  Anti-mirror play (`searchmirror.cpp`) is off, in GTP too, and a config or a client that sets it to true gets an
+  error. It takes a move for a point of the board, and a game's move `Loc` is an action, whose mirror is no place in
+  the policy. A pass is its own mirror, so players who pass in turn looked like mirroring ones.
+  `getEndingWhiteScoreBonus` returns 0. This disables Go's bonus for filling neutral
   points, which read ownership at the move's point. `shouldSuppressPass` is false, for the same reason: Go's rule
   (`fillDameBeforePass`, under territory scoring) holds a pass back while neutral points are open. No game's search
   has a pass beside other moves.

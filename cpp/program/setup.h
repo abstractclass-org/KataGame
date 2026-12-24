@@ -113,6 +113,9 @@ namespace Setup {
 
   int computeDefaultEigenBackendThreads(int expectedConcurrentEvals, Logger& logger);
 
+  //KataGame fork (abscls-oxihf): refuses the anti-mirror code (searchmirror.cpp) where the board has no Go stones.
+  void checkAntiMirror(bool antiMirror);
+
   //Loads search parameters for bot from config, by bot idx.
   //Fails if no parameters are found.
   std::vector<SearchParams> loadParams(

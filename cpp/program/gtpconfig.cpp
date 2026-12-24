@@ -198,6 +198,7 @@ resignConsecTurns = 3
 # Experimental logic to fight against mirror Go even with unfavorable komi.
 # Uncomment to set to a specific value to use for both playing and analysis.
 # By default: true when playing via GTP, but false when analyzing.
+# KataGame: Go only. The build of another game has it off and refuses true.
 # antiMirror = true
 
 # Enable some hacks that mitigate rare instances when passing messes up deeper searches.

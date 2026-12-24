@@ -457,6 +457,12 @@ string Setup::loadHomeDataDirOverride(
   return homeDataDirOverride;
 }
 
+void Setup::checkAntiMirror(bool antiMirror) {
+  if(antiMirror && !Board::HAS_GO_STONES)
+    throw StringError(string("Anti-mirror play is Go's: ") + GameRules::NAME +
+                      " has none, so antiMirror and genmoveAntiMirror can only be false");
+}
+
 SearchParams Setup::loadSingleParams(
   ConfigParser& cfg,
   setup_for_t setupFor
@@ -828,6 +834,7 @@ vector<SearchParams> Setup::loadParams(
     if(cfg.contains("antiMirror"+idxStr)) params.antiMirror = cfg.getBool("antiMirror"+idxStr);
     else if(cfg.contains("antiMirror"))   params.antiMirror = cfg.getBool("antiMirror");
     else                                  params.antiMirror = false;
+    checkAntiMirror(params.antiMirror);
 
     if(cfg.contains("ignorePreRootHistory"+idxStr)) params.ignorePreRootHistory = cfg.getBool("ignorePreRootHistory"+idxStr);
     else if(cfg.contains("ignorePreRootHistory"))   params.ignorePreRootHistory = cfg.getBool("ignorePreRootHistory");
