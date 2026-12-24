@@ -1952,6 +1952,37 @@ struct GTPEngine {
 };
 
 
+//KataGame fork (abscls-79pv, abscls-gru85): reads the comma-separated moves of avoid, allow and focus. False when a
+//text is no move. A game's move text can hold a comma (Blueprints' 1@9,-1), so a piece that is no move takes the next
+//ones until it is one. An empty piece between two moves is skipped, as in Go, but not one inside a move.
+//With weights (focus), each move may carry one after a colon, such as C3:2. Missing weights default to 1. The weight is
+//after the last colon, as a move's text can hold one too (Blueprints' 2:1,1).
+static bool parseMoveList(const string& str, const Board& board, vector<Loc>& locs, vector<double>* weights) {
+  string moveText;
+  for(const string& piece: Global::split(str,',')) {
+    string s = Global::trim(piece);
+    if(s.size() <= 0 && moveText.empty())
+      continue;
+    moveText += (moveText.empty() ? "" : ",") + s;
+    double weight = 1.0;
+    Loc loc;
+    bool isMove = tryParseLoc(moveText,board,loc);
+    size_t colonPos = weights != nullptr && !isMove ? moveText.rfind(':') : string::npos;
+    if(colonPos != string::npos && tryParseLoc(moveText.substr(0,colonPos),board,loc)) {
+      if(!Global::tryStringToDouble(moveText.substr(colonPos+1),weight) || !isfinite(weight) || weight <= 0.0)
+        return false;
+      isMove = true;
+    }
+    if(isMove) {
+      locs.push_back(loc);
+      if(weights != nullptr)
+        weights->push_back(weight);
+      moveText.clear();
+    }
+  }
+  return moveText.empty();
+}
+
 //User should pre-fill pla with a default value, as it will not get filled in if the parsed command doesn't specify
 static GTPEngine::AnalyzeArgs parseAnalyzeCommand(
   const string& command,
@@ -2051,22 +2082,7 @@ static GTPEngine::AnalyzeArgs parseAnalyzeCommand(
         break;
       }
       vector<Loc> parsedLocs;
-      vector<string> locPieces = Global::split(movesStr,',');
-      //KataGame fork: a game's move text can hold a comma (Blueprints' 1@9,-1), so a piece that is no move takes the
-      //next ones until it is one. An empty piece between two moves is skipped, as in Go, but not one inside a move.
-      string moveText;
-      for(size_t i = 0; i<locPieces.size(); i++) {
-        string s = Global::trim(locPieces[i]);
-        if(s.size() <= 0 && moveText.empty())
-          continue;
-        moveText += (moveText.empty() ? "" : ",") + s;
-        Loc loc;
-        if(tryParseLoc(moveText,engine->bot->getRootBoard(),loc)) {
-          parsedLocs.push_back(loc);
-          moveText.clear();
-        }
-      }
-      if(!moveText.empty()) {
+      if(!parseMoveList(movesStr,engine->bot->getRootBoard(),parsedLocs,nullptr)) {
         parseFailed = true;
         break;
       }
@@ -2110,32 +2126,10 @@ static GTPEngine::AnalyzeArgs parseAnalyzeCommand(
         parseFailed = true;
         break;
       }
-      vector<string> locPieces = Global::split(value,',');
-      for(size_t i = 0; i<locPieces.size(); i++) {
-        string s = Global::trim(locPieces[i]);
-        if(s.size() <= 0)
-          continue;
-        //Each move may carry a weight after a colon, such as C3:2. Missing weights default to 1.
-        double weight = 1.0;
-        size_t colonPos = s.find(':');
-        if(colonPos != string::npos) {
-          string weightStr = s.substr(colonPos+1);
-          s = s.substr(0,colonPos);
-          if(!Global::tryStringToDouble(weightStr,weight) || !isfinite(weight) || weight <= 0.0) {
-            parseFailed = true;
-            break;
-          }
-        }
-        Loc loc;
-        if(!tryParseLoc(s,engine->bot->getRootBoard(),loc)) {
-          parseFailed = true;
-          break;
-        }
-        focusMoves.push_back(loc);
-        focusWeights.push_back(weight);
-      }
-      if(parseFailed)
+      if(!parseMoveList(value,engine->bot->getRootBoard(),focusMoves,&focusWeights)) {
+        parseFailed = true;
         break;
+      }
       continue;
     }
     else if(key == "minmoves" && Global::tryStringToInt(value,minMoves) &&

@@ -324,7 +324,7 @@ o.ox..oox
 )%%");
     BoardHistory hist(board,nextPla,rules,0,BoardHistoryModes(false,false));
 
-    vector<int> avoidMoveUntilByLoc(Board::MAX_ARR_SIZE);
+    vector<int> avoidMoveUntilByLoc(Board::NUM_MOVE_LOCS);
     avoidMoveUntilByLoc[Location::ofString("D5",board)] = 1;
     SearchParams params = SearchParams::forTestsV2();
     params.maxVisits = 200;

@@ -172,6 +172,14 @@ int MainCmds::evalsgf(const vector<string>& args) {
     return 1;
   }
 
+  //KataGame fork (abscls-gru85): the SGF reader knows Go's points and stones only. A game's own records are logs that
+  //no reader reads back (dataio/sgf.cpp, writeSgfLoc).
+  if(!Board::HAS_GO_STONES) {
+    cerr << "evalsgf reads Go's SGF records, and this build plays " << GameRules::NAME
+         << ". For a position of its own, use katago analysis or katago gtp." << endl;
+    return 1;
+  }
+
   //Parse rules -------------------------------------------------------------------
   Rules defaultRules = Rules::getTrompTaylorish();
   Player perspective = Setup::parseReportAnalysisWinrates(cfg,P_BLACK);

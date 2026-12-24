@@ -277,7 +277,7 @@ next move, whoever plays it. Value targets use the row's player to move.
     which places nothing, does not leave it to White.
   - The analysis engine asks it before each turn's search.
   - A ponder does not start.
-  - A tool (`match`, `evalsgf` and the others) ends with the reason.
+  - A tool (`match`, `startposes` and the others) ends with the reason.
 - **The graph search:** `Board::simpleRepetitionBoundGt` returns true, not Go's safe false. Neither game's positions
   recur, so the position's hash alone identifies a node. Transposed turns (A then B, B then A) share that node. With
   false, the moves would go into every graph hash. A game whose positions can recur needs KataGo's repetition handling

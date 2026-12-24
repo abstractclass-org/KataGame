@@ -639,7 +639,7 @@ xx......x
 .......xx
 )%%");
 
-    vector<int> avoidMoveUntilByLoc(Board::MAX_ARR_SIZE);
+    vector<int> avoidMoveUntilByLoc(Board::NUM_MOVE_LOCS);
     for(int y = 0; y < board.y_size; y++) {
       for(int x = 0; x < board.x_size; x++) {
         Loc loc = Location::getLoc(x,y,board.x_size);
@@ -717,7 +717,7 @@ xx......x
 .......xx
 )%%");
 
-    vector<int> avoidMoveUntilByLoc(Board::MAX_ARR_SIZE);
+    vector<int> avoidMoveUntilByLoc(Board::NUM_MOVE_LOCS);
     for(int y = 0; y < board.y_size; y++) {
       for(int x = 0; x < board.x_size; x++) {
         Loc loc = Location::getLoc(x,y,board.x_size);
@@ -795,7 +795,7 @@ xx......x
 .......xx
 )%%");
 
-    vector<int> avoidMoveUntilByLoc(Board::MAX_ARR_SIZE);
+    vector<int> avoidMoveUntilByLoc(Board::NUM_MOVE_LOCS);
     for(int y = 0; y < board.y_size; y++) {
       for(int x = 0; x < board.x_size; x++) {
         Loc loc = Location::getLoc(x,y,board.x_size);
@@ -1718,7 +1718,7 @@ oo..o..oo
       NNEvaluator* nnEval = startNNEval(modelFile,logger,"",9,5,0,true,false,false,true,false);
       Search* search = new Search(params, nnEval, &logger, "autoSearchRandSeed1234");
       cout << "Avoid all but 2 moves for both players, including passing" << endl;
-      vector<int> avoidMoveUntilByLoc(Board::MAX_ARR_SIZE);
+      vector<int> avoidMoveUntilByLoc(Board::NUM_MOVE_LOCS);
       for(int y = 0; y < board.y_size; y++) {
         for(int x = 0; x < board.x_size; x++) {
           Loc loc = Location::getLoc(x,y,board.x_size);
@@ -1791,7 +1791,7 @@ oo..o..oo
       NNEvaluator* nnEval = startNNEval(modelFile,logger,"",9,5,0,true,false,false,true,false);
       Search* search = new Search(params, nnEval, &logger, "autoSearchRandSeed1235");
       cout << "Avoid all moves for both players, including passing" << endl;
-      vector<int> avoidMoveUntilByLoc(Board::MAX_ARR_SIZE);
+      vector<int> avoidMoveUntilByLoc(Board::NUM_MOVE_LOCS);
       for(int y = 0; y < board.y_size; y++) {
         for(int x = 0; x < board.x_size; x++) {
           Loc loc = Location::getLoc(x,y,board.x_size);
@@ -1839,7 +1839,7 @@ oo..o..oo
       NNEvaluator* nnEval = startNNEval(modelFile,logger,"",9,5,0,true,false,false,true,false);
       Search* search = new Search(params, nnEval, &logger, "autoSearchRandSeed1236");
       cout << "Avoid all moves for black, including passing" << endl;
-      vector<int> avoidMoveUntilByLoc(Board::MAX_ARR_SIZE);
+      vector<int> avoidMoveUntilByLoc(Board::NUM_MOVE_LOCS);
       for(int y = 0; y < board.y_size; y++) {
         for(int x = 0; x < board.x_size; x++) {
           Loc loc = Location::getLoc(x,y,board.x_size);
@@ -2717,7 +2717,7 @@ x.x.x
       search.setPosition(P_BLACK, board, hist);
       //Only pass is allowed for both plies, so the capped terminal child must
       //accumulate well past the cap regardless of NN preferences or scheduling.
-      vector<int> avoid(Board::MAX_ARR_SIZE, 2);
+      vector<int> avoid(Board::NUM_MOVE_LOCS, 2);
       avoid[Board::PASS_LOC] = 0;
       search.setAvoidMoveUntilByLoc(avoid, avoid);
       search.runWholeSearch(P_BLACK);

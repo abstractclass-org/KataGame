@@ -278,6 +278,10 @@ void Search::setKomiIfNew(float newKomi) {
 }
 
 void Search::setAvoidMoveUntilByLoc(const std::vector<int>& bVec, const std::vector<int>& wVec) {
+  //KataGame fork (abscls-gru85): the search reads them by a move's Loc, past the points, and two of its own checks are
+  //asserts, which a release build drops.
+  testAssert(bVec.empty() || bVec.size() == Board::NUM_MOVE_LOCS);
+  testAssert(wVec.empty() || wVec.size() == Board::NUM_MOVE_LOCS);
   if(avoidMoveUntilByLocBlack == bVec && avoidMoveUntilByLocWhite == wVec)
     return;
   clearSearch();

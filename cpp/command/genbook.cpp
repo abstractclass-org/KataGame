@@ -672,7 +672,7 @@ int MainCmds::genbook(const vector<string>& args) {
     std::vector<int>& avoidMoveUntilByLoc,
     bool& isReExpansion
   ) {
-    avoidMoveUntilByLoc = std::vector<int>(Board::MAX_ARR_SIZE,0);
+    avoidMoveUntilByLoc = std::vector<int>(Board::NUM_MOVE_LOCS,0);
     isReExpansion = allowReExpansion && constNode.canReExpand() && constNode.recursiveValues().visits <= book->getParams().maxVisitsForReExpansion;
     Player pla = hist.presumedNextMovePla;
     const Board& board = hist.getRecentBoard(0);
@@ -795,7 +795,7 @@ int MainCmds::genbook(const vector<string>& args) {
 
     // Zero out all the policies for moves we already have, we want the max *remaining* policy
     if(avoidMoveUntilByLoc.size() > 0) {
-      testAssert(avoidMoveUntilByLoc.size() == Board::MAX_ARR_SIZE);
+      testAssert(avoidMoveUntilByLoc.size() == Board::NUM_MOVE_LOCS);
       for(Loc loc = 0; loc<Board::MAX_ARR_SIZE; loc++) {
         if(avoidMoveUntilByLoc[loc] > 0) {
           int pos = search->getPos(loc);
