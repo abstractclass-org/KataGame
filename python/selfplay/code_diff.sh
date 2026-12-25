@@ -10,7 +10,8 @@
 #     for Windows' git. WSL's plain diff gives every line of it.
 # The call writes no index: a plain diff from WSL puts WSL's times into the index that Windows' git uses.
 # diff.autoRefreshIndex stops that for the repository, and GIT_OPTIONAL_LOCKS for its submodule (git status there).
-# Usage: code_diff.sh REPOSITORY [OPTION OF GIT DIFF...]
+# Usage: code_diff.sh REPOSITORY [HEAD | OPTION OF GIT DIFF...]
+#   (with HEAD the staged changes too; without it, as git diff, only what is not staged)
 {
 DIR="$1"; shift
 GIT_OPTIONAL_LOCKS=0 exec git -C "$DIR" -c core.checkStat=minimal -c core.trustctime=false \
