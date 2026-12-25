@@ -47,7 +47,7 @@ else
     GITROOTDIR="$(git rev-parse --show-toplevel)"
 
     git show --no-patch --no-color > "$BASEDIR"/train/"$TRAININGNAME"/version.txt
-    git diff --no-color > "$BASEDIR"/train/"$TRAININGNAME"/diff.txt
+    "$(dirname "$0")"/code_diff.sh . > "$BASEDIR"/train/"$TRAININGNAME"/diff.txt
     git diff --staged --no-color > "$BASEDIR"/train/"$TRAININGNAME"/diffstaged.txt
 
     # For archival and logging purposes - you can look back and see exactly the python code on a particular date
@@ -58,7 +58,7 @@ else
     cp -r "$GITROOTDIR"/python/katago "$DATED_ARCHIVE"
     cp -r "$GITROOTDIR"/python/muon "$DATED_ARCHIVE"
     git show --no-patch --no-color > "$DATED_ARCHIVE"/version.txt
-    git diff --no-color > "$DATED_ARCHIVE"/diff.txt
+    "$(dirname "$0")"/code_diff.sh . > "$DATED_ARCHIVE"/diff.txt
     git diff --staged --no-color > "$DATED_ARCHIVE"/diffstaged.txt
     cd "$DATED_ARCHIVE"
 fi

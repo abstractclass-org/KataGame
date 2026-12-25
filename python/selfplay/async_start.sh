@@ -86,9 +86,10 @@ cp "$SELFPLAY_CONFIG" "$DATED_ARCHIVE"/selfplay.cfg
 # settings in force.
 printf '%s\n' "$SELFPLAY_IN_FORCE" > "$DATED_ARCHIVE"/selfplay_overrides.txt
 git -C "$REPO" show --no-patch --no-color > "$DATED_ARCHIVE"/version.txt || true
-git -C "$REPO" diff --no-color > "$DATED_ARCHIVE"/diff.txt || true
+# The uncommitted changes (code_diff.sh: a plain git diff from WSL took minutes of each start).
+bash "$(dirname "$0")"/code_diff.sh "$REPO" > "$DATED_ARCHIVE"/diff.txt || true
 # KataGame is a submodule: the parent's diff shows only its commit, so record its own changes too.
-git -C "$KATAGO" diff --no-color > "$DATED_ARCHIVE"/diff-katago.txt || true
+bash "$(dirname "$0")"/code_diff.sh "$KATAGO" > "$DATED_ARCHIVE"/diff-katago.txt || true
 cd "$DATED_ARCHIVE"
 # As the synchronous loop of v2a: the archived binary must read what the archived export script writes; stop before
 # starting anything if it cannot.
