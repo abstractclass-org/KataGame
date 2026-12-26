@@ -161,6 +161,9 @@ namespace Tests {
 
   //testturnrefusal.cpp (KataGame fork, abscls-amik)
   void runTurnRefusalTests();
+
+  //testmirroring.cpp (KataGame fork, abscls-y88wv)
+  void runMirroringTests();
 }
 
 namespace TestCommon {

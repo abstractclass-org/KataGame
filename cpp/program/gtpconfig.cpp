@@ -414,6 +414,7 @@ $$MULTIPLE_GPUS
 # ===========================================================================
 # Avoid SGF patterns
 # ===========================================================================
+# KataGame: Go only. The build of another game refuses it.
 # The parameters in this section provide a way to avoid moves that follow
 # specific patterns based on a set of SGF files loaded upon startup.
 # Uncomment them to use this feature. Additionally, if the SGF file

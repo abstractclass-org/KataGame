@@ -463,6 +463,13 @@ void Setup::checkAntiMirror(bool antiMirror) {
                       " has none, so antiMirror and genmoveAntiMirror can only be false");
 }
 
+//Board::parseBoard ignores a diagram and gives the starting board, and the SGF reader knows Go's points only.
+void Setup::checkReadsGoPositions(const string& option) {
+  if(!Board::HAS_GO_STONES)
+    throw StringError(option + " reads positions from Go's diagrams or SGF records: " + GameRules::NAME +
+                      " has none, so " + option + " can only be left out");
+}
+
 SearchParams Setup::loadSingleParams(
   ConfigParser& cfg,
   setup_for_t setupFor
@@ -1162,6 +1169,7 @@ std::vector<std::unique_ptr<PatternBonusTable>> Setup::loadAvoidSgfPatternBonusT
       };
 
       if(contains("PatternUtility")) {
+        checkReadsGoPositions(find("PatternUtility"));
         double penalty = cfg.getDouble(find("PatternUtility"),-3.0,3.0);
         double lambda = contains("PatternLambda") ? cfg.getDouble(find("PatternLambda"),0.0,1.0) : 1.0;
         int minTurnNumber = contains("PatternMinTurnNumber") ? cfg.getInt(find("PatternMinTurnNumber"),0,1000000) : 0;
@@ -1249,6 +1257,7 @@ std::unique_ptr<PatternBonusTable> Setup::loadAndPruneAutoPatternBonusTables(Con
   std::unique_ptr<PatternBonusTable> patternBonusTable = nullptr;
 
   if(cfg.contains("autoAvoidRepeatDir")) {
+    checkReadsGoPositions("autoAvoidRepeatDir");
     string baseDir = cfg.getString("autoAvoidRepeatDir");
     std::vector<string> boardSizeDirs = FileUtils::listFiles(baseDir);
 

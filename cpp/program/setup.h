@@ -116,6 +116,10 @@ namespace Setup {
   //KataGame fork (abscls-oxihf): refuses the anti-mirror code (searchmirror.cpp) where the board has no Go stones.
   void checkAntiMirror(bool antiMirror);
 
+  //KataGame fork (abscls-y88wv): refuses a config's option that reads positions from Go's diagrams or SGF records, where
+  //the board has no Go stones. Call it where the config has the option, with the option's name.
+  void checkReadsGoPositions(const std::string& option);
+
   //Loads search parameters for bot from config, by bot idx.
   //Fails if no parameters are found.
   std::vector<SearchParams> loadParams(

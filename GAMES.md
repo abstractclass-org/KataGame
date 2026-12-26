@@ -236,7 +236,8 @@ tests use a Debug build with assertions and `-D_GLIBCXX_ASSERTIONS`, so these er
 **SGF records** (`dataio/sgf.cpp`, `writeSgfLoc`): a move writes the game's protocol text (`Location::toString`),
 since its `Loc` is not a point. A point (the start's pieces, `AB` and `AW`) keeps SGF's letters, which reach 52 points:
 a board larger than 52 (Blueprints' view of 67) writes its points as `x,y` numbers. No reader reads these back: the
-records are self-play's logs. The dashboard counts their moves (`;B[` and `;W[`).
+records are self-play's logs, and the options that read records are refused ("Go's features, kept neutral"). The
+dashboard counts their moves (`;B[` and `;W[`).
 
 **The legal moves:** `Board` keeps the legal actions as a bitset (`bitset<NUM_ACTIONS>`), updated with the position,
 so `isLegal` is a lookup. The evaluator reads it by policy index, and the evaluator that uses no network
@@ -291,12 +292,25 @@ These stay declared, with neutral answers, so that their callers compile unchang
 - **`Board`:** `ko_loc` is `NULL_LOC`. Go's stone logic (liberties, eyes, captures, ladders) gives neutral answers.
   `Board::HAS_GO_STONES` is false in every build. What cannot work without Go's stones asks it and is refused with the
   reason: GTP's handicap commands, `evalsgf` (the SGF reader knows Go's points and stones only), anti-mirror play
-  (`antiMirror` and `genmoveAntiMirror`, below) and Go's own tests ("The checks").
+  (`antiMirror` and `genmoveAntiMirror`, below), the options that read positions from Go's diagrams or SGF records
+  (below) and Go's own tests ("The checks").
+- **Positions from a diagram or a record:** `Board::parseBoard` ignores the diagram and gives the starting board, and
+  the SGF reader knows Go's points only. `Setup::checkReadsGoPositions` refuses a config with one of these options:
+  - `autoAvoidRepeatDir` saves each position as a diagram without its moves. It read each one back as the start, so it
+    dropped most of its moves and held the others against the search at the start.
+  - `avoidSgfPatternUtility`, `avoidSgf2PatternUtility` and the rest of that family found no move in a record of our
+    own. A record with Go's letters could end the engine.
+  - `startPosesFromSgfDir` found no position in a record of our own, and turned itself off.
+
+  `hintPosesDir` stays: a line holds a position as a diagram and the moves after it. Write the moves from the standard
+  start and an empty diagram, as Enclosure's `export_start_poses.py` does. A line whose diagram is another position is
+  read wrongly, with no error.
 - **`BoardHistory`:** `encorePhase` is 0, `superKoBanned` and `koRecapBlocked` are all false, `hasButton` is false,
   and there are no handicap stones. `passWouldEndPhase` and `passWouldEndGame` are false, and
   `endGameIfAllPassAlive` does nothing. The rules' `Rules` struct is plain data (ko, scoring and tax rules, komi),
   and the games read only its komi.
-- **The search:** the pattern bonus table (`avoidRepeatedPatternUtility`, 0 by default) remains optional.
+- **The search:** the pattern bonus table (`avoidRepeatedPatternUtility`, 0 by default) remains optional. Its options
+  that read files are refused (above).
   Anti-mirror play (`searchmirror.cpp`) is off, in GTP too, and a config or a client that sets it to true gets an
   error. It takes a move for a point of the board, and a game's move `Loc` is an action, whose mirror is no place in
   the policy. A pass is its own mirror, so players who pass in turn looked like mirroring ones.
@@ -478,7 +492,7 @@ set one mean of a size, and it stops at a list of several. Put a list in the con
 | Place | What it reads |
 |---|---|
 | A new game (`createGame`) | Its board's draws: a mean or the fair komi, the spreads, the whole komis |
-| A start from a position (`startPosesFromSgfDir`, `hintPosesDir`, and RGSC's starts that keep their moves) | The draws of the position's board. `sgfCompensateKomiProb` has no key of a size. Without it, the share of these starts whose komi is evened is the size's `forkCompensateKomiProb`, as KataGo's default. |
+| A start from a position (`hintPosesDir`, Go's `startPosesFromSgfDir`, and RGSC's starts that keep their moves) | The draws of the position's board. `sgfCompensateKomiProb` has no key of a size. Without it, the share of these starts whose komi is evened is the size's `forkCompensateKomiProb`, as KataGo's default. |
 | A start with its context frozen (RGSC's restart from a state, people's starts) | Its own size and komi |
 | A fork | The komi of its game in place of a mean. The spreads, the whole komis and the compensation's share are its board's. |
 | An asymmetric game's compensation | `minAsymmetricCompensateKomiProb` for every size: it is a setting of the playouts (`PlaySettings`). The komi around the even one has the size's spreads and whole komis. |
@@ -1163,8 +1177,8 @@ two lists, by what each test needs, and not by whether it passes:
 
 - **The tests of every game** need KataGo's own code only, or positions that they reach by the game's rules: the core
   library, a point's distance, the rules' texts, the symmetries' numbers, the end by ownership, the config parser, and
-  the fork's own (AZdb's matches, the refused searches, the undo and the replay of a game, a move's time on a clock, the
-  utility of a score).
+  the fork's own (AZdb's matches, the refused searches, the anti-mirror code that stays off, the undo and the replay
+  of a game, a move's time on a clock, the utility of a score).
 - **Go's own tests** need stones from a diagram, Go's rules, its points as moves, its records or its networks. No build
   runs them, and the output says so. They stay compiled, so that a merge of upstream brings its new tests: put each new
   test in the list that fits it. A test that holds for a game and fails is a fault to mend, not a test of Go's.

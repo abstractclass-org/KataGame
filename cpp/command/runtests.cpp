@@ -59,6 +59,8 @@ int MainCmds::runtests(const vector<string>& args) {
   Tests::runAZdbMatchTests();
   //The refusals of a search (abscls-amik): random games of the build's own rules.
   Tests::runTurnRefusalTests();
+  //Go's anti-mirror code stays off where code turns it on (abscls-y88wv).
+  Tests::runMirroringTests();
 
   Tests::runPointDistanceTests();
   Tests::runRulesTextTests();

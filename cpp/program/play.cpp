@@ -229,6 +229,7 @@ void GameInitializer::initShared(ConfigParser& cfg, Logger& logger) {
 
   startPosesProb = 0.0;
   if(cfg.contains("startPosesFromSgfDir")) {
+    Setup::checkReadsGoPositions("startPosesFromSgfDir");
     startPoses.clear();
     startPosCumProbs.clear();
     startPosesProb = cfg.getDouble("startPosesProb",0.0,1.0);
