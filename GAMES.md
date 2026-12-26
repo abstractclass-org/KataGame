@@ -295,12 +295,16 @@ These stay declared, with neutral answers, so that their callers compile unchang
   (`antiMirror` and `genmoveAntiMirror`, below), the options that read positions from Go's diagrams or SGF records
   (below) and Go's own tests ("The checks").
 - **Positions from a diagram or a record:** `Board::parseBoard` ignores the diagram and gives the starting board, and
-  the SGF reader knows Go's points only. `Setup::checkReadsGoPositions` refuses a config with one of these options:
-  - `autoAvoidRepeatDir` saves each position as a diagram without its moves. It read each one back as the start, so it
-    dropped most of its moves and held the others against the search at the start.
-  - `avoidSgfPatternUtility`, `avoidSgf2PatternUtility` and the rest of that family found no move in a record of our
-    own. A record with Go's letters could end the engine.
-  - `startPosesFromSgfDir` found no position in a record of our own, and turned itself off.
+  the SGF reader knows Go's points only. `Setup::checkReadsGoPositions` refuses a config that turns on one of these:
+  - `autoAvoidRepeatDir` saves each position as a diagram without its moves, and reads each one back as the start. So it
+    would drop most of its moves and hold the others against the search at the start.
+  - `avoidSgfPatternUtility`, `avoidSgf2PatternUtility` and the rest of that family find no move in a record of our own.
+    A record with Go's letters would end the engine.
+  - `startPosesFromSgfDir` finds no position in a record of our own, and turns itself off.
+
+  A value of 0 is off and passes: `avoidSgfPatternUtility` at 0 reads no record, and `startPosesProb` at 0 starts no
+  game from one. `autoAvoidRepeatDir` has no such value: at an `autoAvoidRepeatUtility` of 0 it would still write and
+  delete files.
 
   `hintPosesDir` stays: a line holds a position as a diagram and the moves after it. Write the moves from the standard
   start and an empty diagram, as Enclosure's `export_start_poses.py` does. A line whose diagram is another position is

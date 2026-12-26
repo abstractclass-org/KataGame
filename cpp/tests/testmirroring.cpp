@@ -35,7 +35,7 @@ void Tests::runMirroringTests() {
 
   //Search::updateMirroring takes the opponent for a mirroring one when their mirrored moves are at least 7 more than
   //half of their moves: from 14 passes of a player on. In a game of a fixed length the passes can end the game
-  //(Enclosure's forfeit the turn's edges, so the 61st ends it).
+  //(Enclosure's forfeit the turn's edges, so the 61st ends it), but not before the 28 that the code needs.
   const int maxPasses = 84;
   const int minPasses = 40;
   int numPasses = 0;

@@ -467,7 +467,7 @@ void Setup::checkAntiMirror(bool antiMirror) {
 void Setup::checkReadsGoPositions(const string& option) {
   if(!Board::HAS_GO_STONES)
     throw StringError(option + " reads positions from Go's diagrams or SGF records: " + GameRules::NAME +
-                      " has none, so " + option + " can only be left out");
+                      " has none, so leave " + option + " out");
 }
 
 SearchParams Setup::loadSingleParams(
@@ -1169,8 +1169,11 @@ std::vector<std::unique_ptr<PatternBonusTable>> Setup::loadAvoidSgfPatternBonusT
       };
 
       if(contains("PatternUtility")) {
-        checkReadsGoPositions(find("PatternUtility"));
         double penalty = cfg.getDouble(find("PatternUtility"),-3.0,3.0);
+        //KataGame fork: 0 is off, so a game without Go's stones reads no record for it. It refuses any other value.
+        if(!Board::HAS_GO_STONES && penalty == 0)
+          continue;
+        checkReadsGoPositions(find("PatternUtility"));
         double lambda = contains("PatternLambda") ? cfg.getDouble(find("PatternLambda"),0.0,1.0) : 1.0;
         int minTurnNumber = contains("PatternMinTurnNumber") ? cfg.getInt(find("PatternMinTurnNumber"),0,1000000) : 0;
         size_t maxFiles = contains("PatternMaxFiles") ? (size_t)cfg.getInt(find("PatternMaxFiles"),1,1000000) : 1000000;

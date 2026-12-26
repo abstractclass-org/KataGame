@@ -229,10 +229,11 @@ void GameInitializer::initShared(ConfigParser& cfg, Logger& logger) {
 
   startPosesProb = 0.0;
   if(cfg.contains("startPosesFromSgfDir")) {
-    Setup::checkReadsGoPositions("startPosesFromSgfDir");
     startPoses.clear();
     startPosCumProbs.clear();
     startPosesProb = cfg.getDouble("startPosesProb",0.0,1.0);
+    if(startPosesProb > 0)
+      Setup::checkReadsGoPositions("startPosesFromSgfDir");
 
     vector<string> dirs = Global::split(cfg.getString("startPosesFromSgfDir"),',');
     vector<string> excludes = Global::split(cfg.contains("startPosesSgfExcludes") ? cfg.getString("startPosesSgfExcludes") : "",',');
